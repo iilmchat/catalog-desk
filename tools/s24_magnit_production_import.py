@@ -800,13 +800,13 @@ def run_apply(
         "production_database_modified": modified,
         "production_database_write_transaction_committed": committed,
         "production_import_committed": committed,
-        "existing_six_imports_reused_as_noop": True,
+        "existing_six_imports_untouched": True,
         "magnit_only_source_read": MAGNIT_SOURCE_FILE,
         "elapsed_seconds": round(time.monotonic() - started, 3),
     }
     _write_report(report_out, report)
     print(f"\nFINAL_REPORT={report_out}")
-    print("MAGNIT_INSERTED=21,126")
+    print(f"MAGNIT_INSERTED={int(first_result.get('inserted_observations', 0)):,}")
     print("EXISTING_SIX_IMPORTS=UNCHANGED")
     print(f"TOTAL_PRODUCTS={after_totals['retailer_catalog_products']:,}")
     print(f"TOTAL_OBSERVATIONS={after_totals['retailer_product_observations']:,}")
@@ -851,7 +851,7 @@ def _write_noop_report(
         "production_database_modified": False,
         "production_database_write_transaction_committed": False,
         "production_import_committed": True,
-        "existing_six_imports_reused_as_noop": True,
+        "existing_six_imports_untouched": True,
         "magnit_only_source_read": MAGNIT_SOURCE_FILE,
         "elapsed_seconds": 0.0,
     }
