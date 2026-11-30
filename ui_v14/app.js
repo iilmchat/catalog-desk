@@ -291,7 +291,7 @@ async function loadS24(){
     const summary=result[0], listing=result[1], imports=result[2];
     if(!summary.available){
       $('#s24-stat-grid').innerHTML='<div class="info-strip"><span>ⓘ</span><div>'+esc(summary.reason||'Схема S24 недоступна.')+'</div></div>';
-      $('#s24-retailers-body').innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(summary.reason||'S24 не установлен')+'</td></tr>';
+      $('#s24-retailers-body').innerHTML='<tr><td colspan="10" class="empty-cell">'+esc(summary.reason||'S24 не установлен')+'</td></tr>';
       $('#s24-observations-body').innerHTML='<tr><td colspan="9" class="empty-cell">Нет доступной схемы S24.</td></tr>';
       $('#s24-imports-body').innerHTML='<tr><td colspan="7" class="empty-cell">Нет импортов S24.</td></tr>';
       $('#s24-observations-total').textContent='0 наблюдений';
@@ -316,6 +316,7 @@ async function loadS24(){
       return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
     }).join(''):'<tr><td colspan="7" class="empty-cell">Импортов пока нет.</td></tr>';
     renderS24Observations(listing);
+    loadS24Catalog();
   }catch(err){
     if(tbody)tbody.innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(err.message||'Ошибка загрузки S24')+'</td></tr>';
     toast(err.message||'Ошибка загрузки S24');
