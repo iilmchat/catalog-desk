@@ -42,7 +42,15 @@ from catalog_config import (
 )
 from catalog_migrations import backup_before_v15, migrate_v9_to_v10
 from s23_api_security import parse_json_object, validate_local_request
-from s24.read_model_v1 import get_summary as s24_summary, list_observations as s24_observations, get_observation as s24_observation, list_imports as s24_imports
+from s24.read_model_v1 import (
+    get_summary as s24_summary,
+    list_observations as s24_observations,
+    get_observation as s24_observation,
+    list_imports as s24_imports,
+    list_confirmed_products as s24_catalog,
+    get_confirmed_product as s24_catalog_product,
+    compare_confirmed_products as s24_compare_products,
+)
 from product_data_policy_v17 import (
     PRODUCT_CLASSES, applicability_for, calculate_completeness,
     classify_product, composition_destination, is_food_classification,
@@ -2745,11 +2753,31 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/stores": return self._json(200, stores_data())
 
             if path == "/api/s24/summary": return self._json(200, s24_summary(DB_PATH))
+            if path == "/api/s24/catalog":
+                return self._json(200, s24_catalog(
+                    DB_PATH,
+                    retailer_key=(params.get("retailer") or ["all"])[0],
+                    query=(params.get("q") or [""])[0],
+                    category=(params.get("category") or [""])[0],
+                    sort_by=(params.get("sort") or ["recent"])[0],
+                    page=(params.get("page") or ["1"])[0],
+                    page_size=(params.get("page_size") or ["50"])[0],
+                ))
+            if path == "/api/s24/compare":
+                raw_ids = (params.get("ids") or [""])[0]
+                ids = [value for value in raw_ids.split(",") if value.strip()]
+                return self._json(200, s24_compare_products(DB_PATH, ids))
+            s24_catalog_match = re.fullmatch(r"/api/s24/catalog/([0-9]+)", path)
+            if s24_catalog_match:
+                product = s24_catalog_product(DB_PATH, int(s24_catalog_match.group(1)))
+                if product is None: return self._json(404, {"error": "S24 confirmed product not found"})
+                return self._json(200, product)
             if path == "/api/s24/products":
                 return self._json(200, s24_observations(
                     DB_PATH,
                     retailer_key=(params.get("retailer") or ["all"])[0],
                     identity_status=(params.get("identity_status") or ["all"])[0],
+                    candidate_status=(params.get("candidate_status") or ["all"])[0],
                     query=(params.get("q") or [""])[0],
                     page=(params.get("page") or ["1"])[0],
                     page_size=(params.get("page_size") or ["25"])[0],

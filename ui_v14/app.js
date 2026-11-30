@@ -3,7 +3,7 @@
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const state = { view:'dashboard', page:1, productPages:1, productTotal:0, toastTimer:null, polling:false,
-  chain:localStorage.getItem('catalog_chain')||'5ka', stores:[], s24Page:1, s24PageSize:25, s24Total:0 };
+  chain:localStorage.getItem('catalog_chain')||'5ka', stores:[], s24Page:1, s24PageSize:25, s24Total:0, s24CatalogPage:1, s24CatalogPageSize:50, s24CatalogTotal:0, s24Selected:[] };
 const headings = {dashboard:'Обзор',products:'Каталог товаров',search:'Поиск по составу',enrichment:'Массовое обогащение',analytics:'Аналитика',changes:'Изменения цен',favorites:'Избранное',collection:'Сбор и импорты',s24:'S24 — каталоги наблюдений'};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function money(v){if(v===null||v===undefined||v==='')return '—';return new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v))+' ₽';}
@@ -278,6 +278,7 @@ async function loadS24(){
     const params=new URLSearchParams({
       retailer:$('#s24-retailer-filter')?.value||'all',
       identity_status:$('#s24-identity-filter')?.value||'all',
+      candidate_status:$('#s24-candidate-filter')?.value||'all',
       q:$('#s24-query')?.value||'',
       page:String(state.s24Page),
       page_size:String(state.s24PageSize)
@@ -290,7 +291,7 @@ async function loadS24(){
     const summary=result[0], listing=result[1], imports=result[2];
     if(!summary.available){
       $('#s24-stat-grid').innerHTML='<div class="info-strip"><span>ⓘ</span><div>'+esc(summary.reason||'Схема S24 недоступна.')+'</div></div>';
-      $('#s24-retailers-body').innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(summary.reason||'S24 не установлен')+'</td></tr>';
+      $('#s24-retailers-body').innerHTML='<tr><td colspan="10" class="empty-cell">'+esc(summary.reason||'S24 не установлен')+'</td></tr>';
       $('#s24-observations-body').innerHTML='<tr><td colspan="9" class="empty-cell">Нет доступной схемы S24.</td></tr>';
       $('#s24-imports-body').innerHTML='<tr><td colspan="7" class="empty-cell">Нет импортов S24.</td></tr>';
       $('#s24-observations-total').textContent='0 наблюдений';
@@ -307,7 +308,7 @@ async function loadS24(){
     ];
     $('#s24-stat-grid').innerHTML=cards.map((c,i)=>'<div class="stat-card '+(i===0?'stat-primary':'')+'"><div class="stat-label">'+c[1]+'</div><div class="stat-value">'+c[0]+'</div><div class="stat-foot">'+c[2]+'</div></div>').join('');
     const retailers=summary.retailers||[];
-    $('#s24-retailers-body').innerHTML=retailers.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong><div class="product-sub">'+esc(x.retailer_key)+'</div></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>').join('');
+    $('#s24-retailers-body').innerHTML=retailers.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td><code>'+esc(x.retailer_key)+'</code></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>').join('');
     const importItems=imports.items||[];
     $('#s24-import-count').textContent=importItems.length+' записей';
     $('#s24-imports-body').innerHTML=importItems.length?importItems.map(x=>{
@@ -315,6 +316,7 @@ async function loadS24(){
       return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
     }).join(''):'<tr><td colspan="7" class="empty-cell">Импортов пока нет.</td></tr>';
     renderS24Observations(listing);
+    loadS24Catalog();
   }catch(err){
     if(tbody)tbody.innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(err.message||'Ошибка загрузки S24')+'</td></tr>';
     toast(err.message||'Ошибка загрузки S24');
@@ -373,14 +375,99 @@ async function openS24Observation(id){
     panel.scrollIntoView({behavior:'smooth',block:'start'});
   }catch(err){$('#s24-detail-content').innerHTML='<div class="empty-inline">'+esc(err.message)+'</div>';}
 }
-$('#s24-refresh')?.addEventListener('click',()=>{state.s24Page=1;loadS24();});
+$('#s24-refresh')?.addEventListener('click',()=>{state.s24Page=1;state.s24CatalogPage=1;loadS24();});
 $('#s24-search-button')?.addEventListener('click',()=>{state.s24Page=1;loadS24();});
 $('#s24-query')?.addEventListener('keydown',e=>{if(e.key==='Enter'){state.s24Page=1;loadS24();}});
 $('#s24-retailer-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
 $('#s24-identity-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
+$('#s24-candidate-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
 $('#s24-prev-page')?.addEventListener('click',()=>{if(state.s24Page>1){state.s24Page--;loadS24();}});
 $('#s24-next-page')?.addEventListener('click',()=>{state.s24Page++;loadS24();});
 $('#s24-detail-close')?.addEventListener('click',()=>{$('#s24-observation-detail').hidden=true;});
+const s24RetailerTitles={auchan:'Ашан',globus:'Глобус',dixy:'Дикси',chizhik:'Чижик',perekrestok:'Перекрёсток','5ka':'Пятёрочка',magnit:'Магнит'};
+function s24PriceFields(fields){return fields?.length?'<div class="s24-price-field-list">'+fields.map(f=>'<span><b>'+esc(f.field_name)+'</b><i>'+esc(s24Value(f.raw_value))+'</i></span>').join('')+'</div>':'<span class="muted-chip">Нет ценовых полей</span>';}
+function updateS24Selection(){
+ const count=state.s24Selected.length;
+ $('#s24-selected-count').textContent=count?'Выбрано: '+count+' · вручную, без автообъединения':'Выберите 2–6 товаров для сравнения';
+ $('#s24-compare-run').disabled=count<2||count>6;
+ $('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
+}
+async function loadS24Catalog(){
+ const body=$('#s24-catalog-body');if(!body)return;
+ body.innerHTML='<tr><td colspan="8" class="empty-cell">Загружаем каталог…</td></tr>';
+ const params=new URLSearchParams({retailer:$('#s24-catalog-retailer')?.value||'all',q:$('#s24-catalog-query')?.value||'',category:$('#s24-catalog-category')?.value||'',sort:$('#s24-catalog-sort')?.value||'recent',page:String(state.s24CatalogPage),page_size:String(state.s24CatalogPageSize)});
+ try{
+  const data=await api('/api/s24/catalog?'+params.toString());
+  state.s24CatalogTotal=Number(data.total||0);
+  $('#s24-catalog-count').textContent=num(state.s24CatalogTotal)+' подтверждённых товаров';
+  $('#s24-catalog-page-info').textContent='Страница '+(data.page||1)+' из '+Math.max(1,data.pages||1);
+  $('#s24-catalog-prev').disabled=(data.page||1)<=1;$('#s24-catalog-next').disabled=(data.page||1)>=(data.pages||1);
+  body.innerHTML=(data.items||[]).length?data.items.map(p=>{
+   const id=Number(p.catalog_product_id),title=p.product_name||'Без названия',retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key;
+   return '<tr><td><input class="s24-product-select" type="checkbox" data-s24-select value="'+id+'" '+(state.s24Selected.includes(id)?'checked':'')+' aria-label="Выбрать '+esc(title)+'"></td>'+
+    '<td><strong>'+esc(retailer)+'</strong><div class="product-sub">'+esc(p.retailer_key)+'</div></td>'+
+    '<td><button class="s24-product-name" data-s24-product="'+id+'">'+esc(title)+'</button><div class="product-sub">'+esc(p.brand||'Без бренда')+'</div></td>'+
+    '<td><code>'+esc(p.external_product_id)+'</code><div class="product-sub">'+esc(p.category_slug||'Без категории')+'</div></td>'+
+    '<td class="s24-catalog-price">'+s24PriceFields(p.price_fields)+'</td><td>'+num(p.observations_count)+'</td><td>'+date(p.scraped_at_raw||p.created_at_utc)+'</td>'+
+    '<td><button class="outline-button small" data-s24-product="'+id+'">Карточка</button></td></tr>';
+  }).join(''):'<tr><td colspan="8" class="empty-cell">Подтверждённых товаров по этим условиям нет.</td></tr>';
+  updateS24Selection();
+ }catch(err){body.innerHTML='<tr><td colspan="8" class="empty-cell">'+esc(err.message||'Ошибка каталога S24')+'</td></tr>';}
+}
+function renderS24ProductDetail(data){
+ const p=data.product,rows=data.observations||[],retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key,latest=rows[0]||{};
+ const rawUrl=safeUrl(latest.product_url),imageUrl=safeUrl(latest.image_url);
+ const history=rows.map(o=>{
+  const prices=(o.price_fields||[]).map(f=>'<div class="s24-history-price"><b>'+esc(f.field_name)+'</b><span>'+esc(s24Value(f.raw_value))+'</span><small>'+esc(f.value_state)+' · '+esc(f.semantic_role)+' · '+esc(f.currency_status)+'</small></div>').join('');
+  const assets=(o.assets||[]).map(a=>esc(a.url_classification)+' / '+esc(a.verification_status)).join(', ')||'—';
+  return '<article class="s24-history-card"><div class="s24-history-head"><strong>Наблюдение #'+num(o.observation_id)+'</strong><span>'+date(o.scraped_at_raw||o.created_at_utc)+'</span></div><div class="product-sub">'+esc(o.source_file_name||'')+' · индекс '+num(o.source_record_index)+'</div><div class="s24-history-prices">'+(prices||'<span>Ценовых полей нет</span>')+'</div><div class="product-sub">Активы: '+assets+'</div></article>';
+ }).join('');
+ $('#s24-catalog-detail-title').textContent=(latest.product_name||'Товар')+' · '+retailer;
+ $('#s24-catalog-detail-content').innerHTML='<div class="s24-detail-grid">'+
+  '<div><small>СЕТЬ</small><strong>'+esc(retailer)+'</strong></div><div><small>ПОДТВЕРЖДЁННЫЙ ID</small><code>'+esc(p.external_product_id)+'</code></div>'+
+  '<div><small>ТИП ID</small><span>'+esc(p.first_external_id_type)+'</span></div><div><small>НАБЛЮДЕНИЙ</small><strong>'+num(data.observations_total)+'</strong></div>'+
+  '<div><small>ПЕРВОЕ ПОЯВЛЕНИЕ</small><span>'+date(p.first_seen_at_utc)+'</span></div><div><small>ПОСЛЕДНЕЕ ПОЯВЛЕНИЕ</small><span>'+date(p.last_seen_at_utc)+'</span></div></div>'+
+  '<div class="s24-link-row">'+(rawUrl?'<a href="'+esc(rawUrl)+'" target="_blank" rel="noopener noreferrer">Страница источника ↗</a>':'<span>Ссылка на источник отсутствует</span>')+(imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения ↗</a>':'<span>URL изображения отсутствует</span>')+'</div>'+
+  '<h3>История исходных наблюдений</h3><p class="panel-subtitle">Последние '+rows.length+' из '+num(data.observations_total)+' наблюдений. Значения не нормализованы в цену без подтверждённой семантики и валюты.</p>'+
+  (history||'<div class="empty-inline">История отсутствует.</div>');
+ $('#s24-catalog-product-detail').hidden=false;$('#s24-catalog-product-detail').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function openS24CatalogProduct(id){
+ $('#s24-catalog-product-detail').hidden=false;$('#s24-catalog-detail-title').textContent='Загрузка карточки…';$('#s24-catalog-detail-content').innerHTML='<div class="empty-inline">Читаем подтверждённый ID и историю…</div>';
+ try{const d=await api('/api/s24/catalog/'+encodeURIComponent(id));if(!d.available)throw new Error(d.reason||'Каталог S24 недоступен');renderS24ProductDetail(d);}
+ catch(err){$('#s24-catalog-detail-content').innerHTML='<div class="empty-inline">'+esc(err.message)+'</div>';}
+}
+function renderS24Compare(data){
+ const items=data.items||[];
+ $('#s24-compare-content').innerHTML='<div class="info-strip s24-manual-note"><span>ⓘ</span><div>Сравнение сформировано из выбранных вручную записей. Система не подтверждает их эквивалентность между сетями.</div></div>'+
+  '<div class="table-scroll"><table class="data-table s24-compare-table"><thead><tr><th>СЕТЬ</th><th>ТОВАР</th><th>ВНЕШНИЙ ID</th><th>НАБЛЮДЕНИЙ</th><th>ИСХОДНЫЕ ЦЕНОВЫЕ ПОЛЯ</th><th>ИСТОЧНИК</th></tr></thead><tbody>'+
+  items.map(p=>'<tr><td><strong>'+esc(s24RetailerTitles[p.retailer_key]||p.retailer_key)+'</strong></td><td>'+esc(p.product_name||'Без названия')+'<div class="product-sub">'+esc(p.brand||'')+'</div></td><td><code>'+esc(p.external_product_id)+'</code></td><td>'+num(p.observations_count)+'</td><td>'+s24PriceFields(p.price_fields)+'</td><td>'+(safeUrl(p.product_url)?'<a href="'+esc(safeUrl(p.product_url))+'" target="_blank" rel="noopener noreferrer">Открыть ↗</a>':'—')+'</td></tr>').join('')+
+  '</tbody></table></div>';
+ $('#s24-compare-panel').hidden=false;$('#s24-compare-panel').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function compareS24Selected(){
+ if(state.s24Selected.length<2||state.s24Selected.length>6)return;
+ try{const d=await api('/api/s24/compare?ids='+encodeURIComponent(state.s24Selected.join(',')));if(!d.available)throw new Error(d.reason||'Сравнение недоступно');renderS24Compare(d);}
+ catch(err){toast(err.message||'Не удалось сравнить товары');}
+}
+function setS24Selected(id,enabled){
+ id=Number(id);if(enabled){if(state.s24Selected.length>=6){toast('Можно сравнить не более шести товаров');return;}if(!state.s24Selected.includes(id))state.s24Selected.push(id);}
+ else state.s24Selected=state.s24Selected.filter(value=>value!==id);
+ updateS24Selection();
+}
+$('#s24-catalog-search')?.addEventListener('click',()=>{state.s24CatalogPage=1;loadS24Catalog();});
+['s24-catalog-query','s24-catalog-category'].forEach(id=>$('#'+id)?.addEventListener('keydown',e=>{if(e.key==='Enter'){state.s24CatalogPage=1;loadS24Catalog();}}));
+$('#s24-catalog-retailer')?.addEventListener('change',()=>{state.s24CatalogPage=1;loadS24Catalog();});
+$('#s24-catalog-sort')?.addEventListener('change',()=>{state.s24CatalogPage=1;loadS24Catalog();});
+$('#s24-catalog-prev')?.addEventListener('click',()=>{if(state.s24CatalogPage>1){state.s24CatalogPage--;loadS24Catalog();}});
+$('#s24-catalog-next')?.addEventListener('click',()=>{state.s24CatalogPage++;loadS24Catalog();});
+$('#s24-compare-run')?.addEventListener('click',compareS24Selected);
+$('#s24-compare-clear')?.addEventListener('click',()=>{state.s24Selected=[];updateS24Selection();$('#s24-compare-panel').hidden=true;});
+$('#s24-compare-close')?.addEventListener('click',()=>{$('#s24-compare-panel').hidden=true;});
+$('#s24-catalog-detail-close')?.addEventListener('click',()=>{$('#s24-catalog-product-detail').hidden=true;});
+document.addEventListener('change',e=>{const box=e.target.closest('[data-s24-select]');if(box)setS24Selected(box.value,box.checked);});
+document.addEventListener('click',e=>{const button=e.target.closest('[data-s24-product]');if(button)openS24CatalogProduct(button.dataset.s24Product);});
+
 document.addEventListener('click',e=>{
   const open=e.target.closest('[data-s24-open]');
   if(open)openS24Observation(open.dataset.s24Open);

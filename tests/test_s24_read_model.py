@@ -14,6 +14,9 @@ from s24.read_model_v1 import (
     get_summary,
     list_imports,
     list_observations,
+    list_confirmed_products,
+    get_confirmed_product,
+    compare_confirmed_products,
     open_readonly,
 )
 
@@ -171,6 +174,108 @@ class S24ReadModelTests(unittest.TestCase):
         self.assertTrue(data["available"])
         self.assertEqual(len(data["items"]), 1)
         self.assertEqual(data["items"][0]["source_record_count"], 2)
+
+    def test_confirmed_catalog_returns_one_row_per_network_scoped_identity(self):
+        data = list_confirmed_products(
+            self.db, retailer_key="dixy", query="Зефир",
+            category="Кондитерские изделия", sort_by="name", page=1, page_size=10,
+        )
+        self.assertTrue(data["available"])
+        self.assertEqual(data["total"], 1)
+        product = data["items"][0]
+        self.assertEqual(product["retailer_key"], "dixy")
+        self.assertEqual(product["external_product_id"], "2000538475")
+        self.assertEqual(product["product_name"], "Зефир")
+        self.assertEqual(product["observations_count"], 1)
+        self.assertEqual(product["price_fields"][0]["field_name"], "price_min")
+        self.assertEqual(product["price_fields"][0]["raw_value"], 139.9)
+        self.assertEqual(product["price_fields"][0]["semantic_role"], "unclassified")
+
+    def test_confirmed_product_detail_includes_read_only_observation_history(self):
+        catalog = list_confirmed_products(self.db, retailer_key="dixy")
+        product_id = catalog["items"][0]["catalog_product_id"]
+        detail = get_confirmed_product(self.db, product_id)
+        self.assertTrue(detail["available"])
+        self.assertEqual(detail["product"]["external_product_id"], "2000538475")
+        self.assertEqual(detail["observations_total"], 1)
+        self.assertEqual(len(detail["observations"]), 1)
+        self.assertEqual(detail["observations"][0]["raw_record"]["name"], "Зефир")
+        self.assertEqual(detail["observations"][0]["assets"][0]["verification_status"], "unverified")
+
+    def test_manual_comparison_keeps_cross_retailer_identity_unconfirmed(self):
+        conn = sqlite3.connect(self.db)
+        conn.row_factory = sqlite3.Row
+        try:
+            import_cursor = conn.execute(
+                """
+                INSERT INTO retailer_catalog_imports(
+                    retailer_key,source_file_name,source_sha256,source_size_bytes,
+                    imported_at_utc,source_record_count,committed_record_count,import_status
+                ) VALUES(?,?,?,?,?,?,?,'committed')
+                """,
+                ("magnit", "magnit_products.json", "b" * 64, 100,
+                 "2026-11-28T00:00:00+00:00", 1, 1),
+            )
+            import_id = int(import_cursor.lastrowid)
+            product_cursor = conn.execute(
+                """
+                INSERT INTO retailer_catalog_products(
+                    retailer_key,external_product_id,first_external_id_type,
+                    first_seen_at_utc,last_seen_at_utc
+                ) VALUES(?,?,?,?,?)
+                """,
+                ("magnit", "magnit-001", "string", None, None),
+            )
+            magnit_product_id = int(product_cursor.lastrowid)
+            conn.execute(
+                """
+                INSERT INTO retailer_product_observations(
+                    import_id,source_record_index,retailer_key,source_retailer_label,
+                    catalog_product_id,identity_status,source_external_product_id,
+                    source_external_id_raw_json,source_external_id_type,
+                    source_external_id_field,product_name,brand,raw_record_json,created_at_utc
+                ) VALUES(?,0,'magnit','magnit',?,'resolved','magnit-001',?,
+                         'string','product_id','Зефир','Other brand',?,'2026-11-28T00:00:00+00:00')
+                """,
+                (import_id, magnit_product_id, json.dumps("magnit-001"),
+                 json.dumps({"product_id": "magnit-001", "name": "Зефир"}, ensure_ascii=False)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        dixy_id = list_confirmed_products(self.db, retailer_key="dixy")["items"][0]["catalog_product_id"]
+        compared = compare_confirmed_products(self.db, [dixy_id, magnit_product_id])
+        self.assertTrue(compared["available"])
+        self.assertTrue(compared["manual_selection"])
+        self.assertFalse(compared["cross_retailer_identity_confirmed"])
+        self.assertEqual(
+            [item["retailer_key"] for item in compared["items"]],
+            ["dixy", "magnit"],
+        )
+        self.assertEqual(
+            [item["external_product_id"] for item in compared["items"]],
+            ["2000538475", "magnit-001"],
+        )
+
+    def test_candidate_status_filter_targets_only_observations_with_matching_candidates(self):
+        data = list_observations(
+            self.db, retailer_key="dixy", candidate_status="unverified"
+        )
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["items"][0]["identity_status"], "pending")
+        no_matches = list_observations(
+            self.db, retailer_key="dixy", candidate_status="collision"
+        )
+        self.assertEqual(no_matches["total"], 0)
+
+    def test_new_catalog_queries_are_read_only(self):
+        before = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        catalog = list_confirmed_products(self.db, retailer_key="dixy")
+        product_id = catalog["items"][0]["catalog_product_id"]
+        get_confirmed_product(self.db, product_id)
+        after = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
 
     def test_read_connection_rejects_writes_and_leaves_database_bytes_unchanged(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()

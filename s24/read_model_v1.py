@@ -310,6 +310,7 @@ def list_observations(
     *,
     retailer_key: str = "all",
     identity_status: str = "all",
+    candidate_status: str = "all",
     query: str = "",
     page: int = 1,
     page_size: int = 50,
@@ -317,11 +318,14 @@ def list_observations(
     """List source observations (not deduplicated stable products)."""
     retailer_key = str(retailer_key or "all").strip().lower()
     identity_status = str(identity_status or "all").strip().lower()
+    candidate_status = str(candidate_status or "all").strip().lower()
     query = str(query or "").strip()[:160]
     if retailer_key not in {"all", *RETAILERS}:
         raise ValueError("Unknown retailer_key")
     if identity_status not in {"all", "resolved", "pending", "invalid"}:
         raise ValueError("Unknown identity_status")
+    if candidate_status not in {"all", "unverified", "collision", "rejected", "promoted"}:
+        raise ValueError("Unknown candidate_status")
     try:
         page = max(1, int(page))
         page_size = min(100, max(10, int(page_size)))
@@ -344,6 +348,12 @@ def list_observations(
             "o.category_slug LIKE ?)"
         )
         args.extend([like] * 5)
+    if candidate_status != "all":
+        where.append(
+            "EXISTS (SELECT 1 FROM retailer_product_identity_candidates c "
+            "WHERE c.observation_id=o.observation_id AND c.candidate_status=?)"
+        )
+        args.append(candidate_status)
     clause = " WHERE " + " AND ".join(where) if where else ""
 
     with closing(open_readonly(database)) as conn:
@@ -441,3 +451,232 @@ def list_imports(database: str | Path, *, limit: int = 50) -> dict[str, Any]:
             (limit,),
         ).fetchall()
         return {"available": True, "items": [dict(row) for row in rows]}
+
+
+
+def list_confirmed_products(
+    database: str | Path,
+    *,
+    retailer_key: str = "all",
+    query: str = "",
+    category: str = "",
+    sort_by: str = "recent",
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    """List one row per source-confirmed retailer-scoped product identity.
+
+    The latest observation is a representative snapshot only. It does not imply
+    cross-retailer identity or normalize source price semantics.
+    """
+    retailer_key = str(retailer_key or "all").strip().lower()
+    query = str(query or "").strip()[:160]
+    category = str(category or "").strip()[:120]
+    sort_by = str(sort_by or "recent").strip().lower()
+    if retailer_key not in {"all", *RETAILERS}:
+        raise ValueError("Unknown retailer_key")
+    order_by = {
+        "recent": "COALESCE(o.scraped_at_utc,o.created_at_utc) DESC, p.catalog_product_id DESC",
+        "name": "COALESCE(o.product_name,'') COLLATE NOCASE ASC, p.retailer_key, p.external_product_id",
+        "brand": "COALESCE(o.brand,'') COLLATE NOCASE ASC, COALESCE(o.product_name,''), p.external_product_id",
+        "id": "p.external_product_id COLLATE NOCASE ASC, p.retailer_key",
+    }.get(sort_by)
+    if order_by is None:
+        raise ValueError("Unknown sort_by")
+    try:
+        page = max(1, int(page))
+        page_size = min(100, max(10, int(page_size)))
+    except (TypeError, ValueError):
+        raise ValueError("page and page_size must be integers") from None
+
+    where: list[str] = []
+    args: list[Any] = []
+    if retailer_key != "all":
+        where.append("p.retailer_key=?")
+        args.append(retailer_key)
+    if query:
+        like = f"%{query}%"
+        where.append(
+            "(p.external_product_id LIKE ? OR o.product_name LIKE ? OR o.brand LIKE ? "
+            "OR o.category_slug LIKE ? OR EXISTS (SELECT 1 FROM retailer_product_category_observations c "
+            "WHERE c.observation_id=o.observation_id AND "
+            "(COALESCE(c.label_text,'') LIKE ? OR c.raw_label_json LIKE ?)))"
+        )
+        args.extend([like] * 6)
+    if category:
+        like_category = f"%{category}%"
+        where.append(
+            "(o.category_slug LIKE ? OR EXISTS (SELECT 1 FROM retailer_product_category_observations c "
+            "WHERE c.observation_id=o.observation_id AND "
+            "(COALESCE(c.label_text,'') LIKE ? OR c.raw_label_json LIKE ?)))"
+        )
+        args.extend([like_category] * 3)
+    clause = " WHERE " + " AND ".join(where) if where else ""
+    latest_from = """
+        FROM retailer_catalog_products p
+        JOIN retailer_product_observations o
+          ON o.observation_id=(
+              SELECT o2.observation_id
+              FROM retailer_product_observations o2
+              WHERE o2.catalog_product_id=p.catalog_product_id
+                AND o2.identity_status='resolved'
+              ORDER BY COALESCE(o2.scraped_at_utc,o2.created_at_utc) DESC,
+                       o2.observation_id DESC
+              LIMIT 1
+          )
+        LEFT JOIN retailer_catalog_imports i ON i.import_id=o.import_id
+    """
+
+    with closing(open_readonly(database)) as conn:
+        available, reason = _schema_state(conn)
+        if not available:
+            return {
+                "available": False, "reason": reason, "items": [], "total": 0,
+                "page": page, "page_size": page_size, "pages": 0,
+            }
+        total = _count(conn, "SELECT COUNT(*) " + latest_from + clause, tuple(args))
+        offset = (page - 1) * page_size
+        selected = conn.execute(
+            """
+            SELECT p.catalog_product_id,p.retailer_key,p.external_product_id,
+                   p.first_external_id_type,p.first_seen_at_utc,p.last_seen_at_utc,
+                   (SELECT COUNT(*) FROM retailer_product_observations oc
+                    WHERE oc.catalog_product_id=p.catalog_product_id) AS observations_count,
+                   o.observation_id,o.import_id,o.source_record_index,o.identity_status,
+                   o.source_external_id_field,o.product_name,o.brand,o.product_url,o.image_url,
+                   o.uom,o.category_slug,o.category_id,o.scraped_at_raw,o.scraped_at_utc,
+                   o.scraped_at_status,i.source_file_name,i.imported_at_utc
+            """ + latest_from + clause + f"""
+            ORDER BY {order_by}
+            LIMIT ? OFFSET ?
+            """,
+            tuple(args) + (page_size, offset),
+        ).fetchall()
+        items = _attach_related(conn, [dict(row) for row in selected])
+        return {
+            "available": True,
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size,
+            "sort_by": sort_by,
+            "retailer_key": retailer_key,
+        }
+
+
+def get_confirmed_product(
+    database: str | Path,
+    catalog_product_id: int,
+    *,
+    observation_limit: int = 30,
+) -> dict[str, Any] | None:
+    """Return one confirmed product and its most recent source observations."""
+    try:
+        catalog_product_id = int(catalog_product_id)
+        observation_limit = min(100, max(1, int(observation_limit)))
+    except (TypeError, ValueError):
+        raise ValueError("catalog_product_id and observation_limit must be integers") from None
+    if catalog_product_id < 1:
+        raise ValueError("catalog_product_id must be positive")
+
+    with closing(open_readonly(database)) as conn:
+        available, reason = _schema_state(conn)
+        if not available:
+            return {"available": False, "reason": reason}
+        product_row = conn.execute(
+            """
+            SELECT catalog_product_id,retailer_key,external_product_id,
+                   first_external_id_type,first_seen_at_utc,last_seen_at_utc
+            FROM retailer_catalog_products WHERE catalog_product_id=?
+            """,
+            (catalog_product_id,),
+        ).fetchone()
+        if product_row is None:
+            return None
+        observations = conn.execute(
+            """
+            SELECT o.*,i.source_file_name,i.source_sha256,i.imported_at_utc,
+                   i.import_status,i.source_record_count
+            FROM retailer_product_observations o
+            LEFT JOIN retailer_catalog_imports i ON i.import_id=o.import_id
+            WHERE o.catalog_product_id=? AND o.identity_status='resolved'
+            ORDER BY COALESCE(o.scraped_at_utc,o.created_at_utc) DESC,o.observation_id DESC
+            LIMIT ?
+            """,
+            (catalog_product_id, observation_limit),
+        ).fetchall()
+        items = _attach_related(conn, [dict(row) for row in observations])
+        for item in items:
+            item["raw_record"] = _decode_json(item.pop("raw_record_json"))
+        return {
+            "available": True,
+            "product": dict(product_row),
+            "observations": items,
+            "observations_total": _count(
+                conn,
+                "SELECT COUNT(*) FROM retailer_product_observations "
+                "WHERE catalog_product_id=? AND identity_status='resolved'",
+                (catalog_product_id,),
+            ),
+        }
+
+
+def compare_confirmed_products(
+    database: str | Path,
+    catalog_product_ids: list[int] | tuple[int, ...],
+) -> dict[str, Any]:
+    """Read a user-selected set of source products for manual side-by-side review.
+
+    This function deliberately makes no cross-retailer matching claim.
+    """
+    try:
+        ids = [int(value) for value in catalog_product_ids]
+    except (TypeError, ValueError):
+        raise ValueError("Product IDs must be integers") from None
+    if len(ids) < 2 or len(ids) > 6 or len(set(ids)) != len(ids):
+        raise ValueError("Select between two and six different confirmed products")
+    if any(value < 1 for value in ids):
+        raise ValueError("Product IDs must be positive")
+
+    placeholders = ",".join("?" for _ in ids)
+    with closing(open_readonly(database)) as conn:
+        available, reason = _schema_state(conn)
+        if not available:
+            return {"available": False, "reason": reason, "items": []}
+        selected = conn.execute(
+            f"""
+            SELECT p.catalog_product_id,p.retailer_key,p.external_product_id,
+                   p.first_external_id_type,p.first_seen_at_utc,p.last_seen_at_utc,
+                   (SELECT COUNT(*) FROM retailer_product_observations oc
+                    WHERE oc.catalog_product_id=p.catalog_product_id) AS observations_count,
+                   o.observation_id,o.import_id,o.source_record_index,o.identity_status,
+                   o.product_name,o.brand,o.product_url,o.image_url,o.uom,
+                   o.category_slug,o.category_id,o.scraped_at_raw,o.scraped_at_utc,
+                   o.scraped_at_status,i.source_file_name,i.imported_at_utc
+            FROM retailer_catalog_products p
+            JOIN retailer_product_observations o
+              ON o.observation_id=(
+                  SELECT o2.observation_id FROM retailer_product_observations o2
+                  WHERE o2.catalog_product_id=p.catalog_product_id
+                    AND o2.identity_status='resolved'
+                  ORDER BY COALESCE(o2.scraped_at_utc,o2.created_at_utc) DESC,
+                           o2.observation_id DESC LIMIT 1
+              )
+            LEFT JOIN retailer_catalog_imports i ON i.import_id=o.import_id
+            WHERE p.catalog_product_id IN ({placeholders})
+            """,
+            tuple(ids),
+        ).fetchall()
+        by_id = {int(row["catalog_product_id"]): dict(row) for row in selected}
+        missing = [value for value in ids if value not in by_id]
+        if missing:
+            raise ValueError("Confirmed products not found: " + ", ".join(map(str, missing)))
+        ordered = [by_id[value] for value in ids]
+        items = _attach_related(conn, ordered)
+        return {
+            "available": True,
+            "items": items,
+            "manual_selection": True,
+            "cross_retailer_identity_confirmed": False,
+        }
