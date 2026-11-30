@@ -246,22 +246,6 @@ class ProductionApplyFlowTests(unittest.TestCase):
             preflight_path = root / "preflight.json"
             report_path = root / "final_report.json"
 
-            # Create an isolated S24 database with schema v2 and no source data.
-            db = sqlite3.connect(db_path)
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
-            apply_schema(db)
-            db.commit()
-            initial_state = production._database_state(db)
-            db.close()
-
-            # Create the SQLite Backup-API copy that the apply phase requires.
-            source = sqlite3.connect(db_path)
-            target = sqlite3.connect(backup_path)
-            source.backup(target)
-            source.close()
-            target.close()
-
             source_specs = []
             source_profiles = []
             expected_outcomes = {}
@@ -316,30 +300,69 @@ class ProductionApplyFlowTests(unittest.TestCase):
                     "categories": cats, "assets": 1,
                 }
 
-            backup_conn = sqlite3.connect(f"file:{backup_path.as_posix()}?mode=ro", uri=True)
-            backup_conn.row_factory = sqlite3.Row
-            backup_state = production._database_state(backup_conn)
-            backup_conn.close()
-            preflight = {
-                "contract": "catalog-desk.s24-production-import-preflight",
-                "preflight_passed": True,
-                "production_database": str(db_path.resolve()),
-                "source_profiles": source_profiles,
-                "database_state_before": initial_state,
-                "backup": {
-                    "path": str(backup_path),
-                    "sha256": hashlib.sha256(backup_path.read_bytes()).hexdigest(),
-                },
-            }
-            preflight_path.write_text(json.dumps(preflight), encoding="utf-8")
+            # Build a production-shaped disposable DB with 24 legacy tables and
+            # the exact six-retailer S24 baseline already committed.
+            db = sqlite3.connect(db_path)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            apply_schema(db)
+            for index in range(24):
+                table = f"legacy_acceptance_{index:02d}"
+                db.execute(f'CREATE TABLE "{table}" (id INTEGER PRIMARY KEY, value TEXT)')
+                db.execute(f'INSERT INTO "{table}" (value) VALUES (?)', (f"legacy-{index}",))
+            db.commit()
 
+            profile_by_slug = {item["slug"]: item["profile"] for item in source_profiles}
+            db.execute("BEGIN IMMEDIATE")
+            for spec in source_specs[:-1]:
+                profile = profile_by_slug[spec["slug"]]
+                module = spec["module_obj"]
+                source_path = source_dir / spec["file"]
+                seeded = ingest_one_source_bulk(
+                    db,
+                    retailer=spec["retailer_key"],
+                    source_file_name=spec["file"],
+                    source_sha256=profile["source_sha256"],
+                    expected_count=int(profile["source_record_count"]),
+                    jsonl_lines=module.canonical_lines(
+                        source_path, spec["file"], profile["source_sha256"]
+                    ),
+                    batch_size=1,
+                )
+                self.assertEqual(seeded["inserted_observations"], 1)
+            db.commit()
+            initial_state = production._database_state(db)
+            self.assertEqual(initial_state["s24_schema_version"], "2")
+            self.assertEqual(initial_state["legacy_object_count"], 24)
+            self.assertEqual(initial_state["s24_data_counts"]["retailer_catalog_imports"], 6)
+            db.close()
+
+            from types import SimpleNamespace
             with patch.object(production, "load_source_modules", return_value=source_specs), \
                  patch.object(production, "validate_sources", return_value=source_profiles), \
-                 patch.object(production, "EXPECTED_SOURCE_OUTCOMES", expected_outcomes):
+                 patch.object(production, "EXPECTED_SOURCE_OUTCOMES", expected_outcomes), \
+                 patch.object(production.shutil, "disk_usage",
+                              return_value=SimpleNamespace(free=8 * 1024**3)):
+                preflight = production.run_preflight(
+                    db_path, source_dir, root / "backups", preflight_path
+                )
+                self.assertEqual(preflight["initial_s24_state"], "six_retailer_incremental")
+                self.assertFalse(preflight["production_database_modified"])
                 report = production.run_apply(db_path, source_dir, preflight_path, report_path)
 
             self.assertTrue(report["production_import_committed"])
             self.assertTrue(report["production_database_modified"])
+            self.assertEqual(
+                report["source_import_results"][-1]["retailer"], "magnit"
+            )
+            self.assertTrue(all(
+                item["first_import"].get("skipped_existing_import")
+                for item in report["source_import_results"][:-1]
+            ))
+            self.assertEqual(
+                report["source_import_results"][-1]["first_import"]["inserted_observations"], 1
+            )
             self.assertTrue(report["all_sources_committed"])
             self.assertTrue(report["idempotency_noop_confirmed_for_each_source"])
             self.assertEqual(report["verification_after_commit"]["totals"]["retailer_catalog_imports"], 7)
@@ -358,3 +381,29 @@ class ProductionApplyFlowTests(unittest.TestCase):
             self.assertTrue(noop_report["production_import_committed"])
             self.assertFalse(noop_report["production_database_modified"])
             self.assertTrue(noop_report["idempotency_noop_confirmed_for_each_source"])
+
+
+
+class ProductionIncrementalStateTests(unittest.TestCase):
+    def test_nonempty_partial_s24_state_is_rejected(self):
+        import tools.s24_production_import as production
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        apply_schema(conn)
+        conn.commit()
+        conn.execute(
+            "INSERT INTO retailer_catalog_imports "
+            "(retailer_key,source_file_name,source_sha256,imported_at_utc,source_record_count) "
+            "VALUES('auchan','auchan_products.json',?, '2026-11-30T00:00:00+00:00', 1)",
+            ("a" * 64,),
+        )
+        conn.commit()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "neither empty nor an exact reviewed"):
+                production._classify_s24_state(
+                    conn, [], [], allow_complete=False
+                )
+        finally:
+            conn.close()
