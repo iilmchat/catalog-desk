@@ -655,6 +655,13 @@ def run_apply(
         backup_conn.close()
 
     before_state = preflight["database_state_before"]
+    required_free = max(1024**3, int(profile["source_size_bytes"]) * 3)
+    free_bytes = shutil.disk_usage(database.parent).free
+    if free_bytes < required_free:
+        raise RuntimeError(
+            f"Insufficient free space for production import: free={free_bytes:,}, "
+            f"required={required_free:,}"
+        )
     for key in ("legacy_fingerprint_sha256", "s24_schema_version", "s24_data_counts", "user_version"):
         if backup_state[key] != before_state[key]:
             raise RuntimeError(f"Preflight backup differs from its recorded database state: {key}")
@@ -666,7 +673,7 @@ def run_apply(
         current_read = common_import._connect_readonly(database)
         try:
             current_state = _assert_db_profile(current_read)
-            _verify_six_retailer_baseline(current_read, allow_magnit=True)
+            current_baseline = _verify_six_retailer_baseline(current_read, allow_magnit=True)
             _verify_magnit_stored(current_read, profile)
             _verify_total_seven_source_counts(current_read)
         except Exception as exc:
@@ -678,7 +685,7 @@ def run_apply(
             current_read.close()
         return _write_noop_report(
             database, preflight_report, report_out, backup, profile,
-            before_state, current_state, backup_baseline,
+            before_state, current_state, current_baseline,
         )
 
     conn = sqlite3.connect(str(database), timeout=60)
