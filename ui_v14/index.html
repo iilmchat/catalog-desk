@@ -154,12 +154,47 @@
         <div class="stat-card"><div class="stat-label">АКТИВЫ</div><div class="stat-value">—</div><div class="stat-foot">Фото не считаются проверенными</div></div>
       </div>
 
+      <section class="panel s24-panel s24-workspace">
+        <div class="panel-head"><div><div class="eyebrow">РАБОЧИЙ КАТАЛОГ · S24</div><h2>Товары магазинов</h2>
+          <p class="panel-subtitle">Одна строка — один подтверждённый ID внутри сети. Исходные ценовые поля показаны без предположений о валюте и семантике.</p></div>
+          <span class="status-chip done">ТОЛЬКО ЧТЕНИЕ</span></div>
+        <div class="toolbar s24-toolbar s24-catalog-toolbar">
+          <label>Магазин<select id="s24-catalog-retailer">
+            <option value="all">Все сети</option><option value="auchan">Ашан</option><option value="globus">Глобус</option><option value="dixy">Дикси</option><option value="chizhik">Чижик</option><option value="perekrestok">Перекрёсток</option><option value="5ka">Пятёрочка</option><option value="magnit">Магнит</option>
+          </select></label>
+          <label class="s24-search">Поиск<input id="s24-catalog-query" type="search" placeholder="Название, бренд, ID, категория…"></label>
+          <label>Категория<input id="s24-catalog-category" type="search" placeholder="Категория или slug"></label>
+          <label>Сортировка<select id="s24-catalog-sort"><option value="recent">Сначала новые наблюдения</option><option value="name">По названию</option><option value="brand">По бренду</option><option value="id">По внешнему ID</option></select></label>
+          <button class="primary-button" id="s24-catalog-search">Найти</button>
+        </div>
+        <div class="s24-catalog-actions">
+          <span id="s24-catalog-count" class="subtle-count">—</span>
+          <span id="s24-selected-count" class="s24-selection-hint">Выберите 2–6 товаров для сравнения</span>
+          <button class="outline-button" id="s24-compare-run" disabled>Сравнить выбранные</button>
+          <button class="text-button" id="s24-compare-clear">Сбросить выбор</button>
+        </div>
+        <div class="table-scroll"><table class="data-table s24-catalog-table">
+          <thead><tr><th>ВЫБОР</th><th>СЕТЬ</th><th>ТОВАР</th><th>ВНЕШНИЙ ID</th><th>ИСХОДНЫЕ ЦЕНОВЫЕ ПОЛЯ</th><th>НАБЛЮДЕНИЙ</th><th>ПОСЛЕДНИЙ СНИМОК</th><th></th></tr></thead>
+          <tbody id="s24-catalog-body"><tr><td colspan="8" class="empty-cell">Загружаем подтверждённый каталог…</td></tr></tbody>
+        </table></div>
+        <div class="pagination"><span id="s24-catalog-page-info">Страница 1</span><div><button class="outline-button small" id="s24-catalog-prev">← Назад</button><button class="outline-button small" id="s24-catalog-next">Вперёд →</button></div></div>
+      </section>
+
+      <section class="panel s24-detail-panel" id="s24-catalog-product-detail" hidden>
+        <div class="panel-head"><div><div class="eyebrow">ПОДТВЕРЖДЁННЫЙ ТОВАР · ИСТОРИЯ</div><h2 id="s24-catalog-detail-title">Товар</h2></div><button class="outline-button small" id="s24-catalog-detail-close">Закрыть</button></div>
+        <div id="s24-catalog-detail-content"></div>
+      </section>
+      <section class="panel s24-detail-panel" id="s24-compare-panel" hidden>
+        <div class="panel-head"><div><div class="eyebrow">РУЧНОЕ СРАВНЕНИЕ</div><h2>Выбранные товары</h2><p class="panel-subtitle">Сопоставление сделано вручную. Одинаковое название или цена не подтверждают эквивалентность.</p></div><button class="outline-button small" id="s24-compare-close">Закрыть</button></div>
+        <div id="s24-compare-content"></div>
+      </section>
+
       <section class="panel s24-panel">
         <div class="panel-head"><div><div class="eyebrow">ПО СЕТЯМ</div><h2>Сводка S24</h2><p class="panel-subtitle">Сети без импортов показываются с нулевыми значениями, а не скрываются.</p></div></div>
         <div class="table-scroll">
           <table class="data-table s24-table">
-            <thead><tr><th>СЕТЬ</th><th>ИМПОРТЫ</th><th>ПОДТВЕРЖДЁННЫЕ</th><th>OBSERVATIONS</th><th>RESOLVED</th><th>PENDING</th><th>ЦЕНЫ</th><th>АКТИВЫ / VERIFIED</th><th>КАНДИДАТЫ</th></tr></thead>
-            <tbody id="s24-retailers-body"><tr><td colspan="9" class="empty-cell">Загружаем S24…</td></tr></tbody>
+            <thead><tr><th>СЕТЬ</th><th>КОД</th><th>ИМПОРТЫ</th><th>ПОДТВЕРЖДЁННЫЕ</th><th>OBSERVATIONS</th><th>RESOLVED</th><th>PENDING</th><th>ЦЕНЫ</th><th>АКТИВЫ / VERIFIED</th><th>КАНДИДАТЫ</th></tr></thead>
+            <tbody id="s24-retailers-body"><tr><td colspan="10" class="empty-cell">Загружаем S24…</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -177,8 +212,9 @@
       <section class="panel s24-panel">
         <div class="panel-head"><div><div class="eyebrow">ИСХОДНЫЕ СНИМКИ</div><h2>Наблюдения товаров</h2><p class="panel-subtitle">Одна строка — одно наблюдение источника. Pending-записи не превращаются в подтверждённые товары.</p></div><span class="subtle-count" id="s24-observations-total">—</span></div>
         <div class="toolbar s24-toolbar">
-          <label>Сеть<select id="s24-retailer-filter"><option value="all">Все сети</option><option value="auchan">Ашан</option><option value="globus">Глобус</option><option value="dixy">Дикси</option><option value="chizhik">Чижик</option><option value="perekrestok">Перекрёсток</option><option value="5ka">Пятёрочка</option></select></label>
+          <label>Сеть<select id="s24-retailer-filter"><option value="all">Все сети</option><option value="auchan">Ашан</option><option value="globus">Глобус</option><option value="dixy">Дикси</option><option value="chizhik">Чижик</option><option value="perekrestok">Перекрёсток</option><option value="5ka">Пятёрочка</option><option value="magnit">Магнит</option></select></label>
           <label>Идентичность<select id="s24-identity-filter"><option value="all">Все статусы</option><option value="resolved">Resolved</option><option value="pending">Pending</option><option value="invalid">Invalid</option></select></label>
+          <label>Кандидаты ID<select id="s24-candidate-filter"><option value="all">Все</option><option value="unverified">Unverified</option><option value="collision">Collision</option><option value="rejected">Rejected</option><option value="promoted">Promoted</option></select></label>
           <label class="s24-search">Поиск<input id="s24-query" type="search" placeholder="Название, бренд, внешний ID…"></label>
           <button class="primary-button" id="s24-search-button">Найти</button>
         </div>
