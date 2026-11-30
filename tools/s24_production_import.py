@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Guarded, atomic S24.5 production import for the six approved retailer snapshots.
+"""Guarded, atomic S24.6 production import for the seven approved retailer snapshots.
 
 Preflight creates and validates a separate SQLite Backup-API backup. Apply requires
-that preflight report and backup, revalidates every source, then imports all six
+that preflight report and backup, revalidates every source, then imports all seven
 sources in one BEGIN IMMEDIATE transaction. Any exception before commit rolls back
-all six imports. No schema migration, legacy-table update, queue operation, network
+all seven imports. No schema migration, legacy-table update, queue operation, network
 request, or photo download is performed.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from s24.schema_v1 import SCHEMA_VERSION as S24_SCHEMA_VERSION  # noqa: E402
 from s24.storage_v1 import database_counts, ingest_one_source_bulk  # noqa: E402
 
 S24_DATA_TABLES = (
@@ -64,6 +65,10 @@ SOURCES = (
         "slug": "pyaterochka", "retailer_key": "5ka", "file": "pyaterochka_products.json",
         "module": "tools.s24_pyaterochka_pilot", "validator": "validate_pyaterochka_source",
     },
+    {
+        "slug": "magnit", "retailer_key": "magnit", "file": "magnit_products.json",
+        "module": "tools.s24_magnit_pilot", "validator": "validate_magnit_source",
+    },
 )
 
 # Reviewed, source-specific outcomes. These guard against a mapper or manifest drift.
@@ -80,6 +85,8 @@ EXPECTED_SOURCE_OUTCOMES = {
                     "prices": 8022, "categories": 0, "assets": 6002},
     "pyaterochka": {"records": 5643, "resolved": 5643, "pending": 0, "invalid": 0, "candidates": 0,
                     "prices": 11286, "categories": 0, "assets": 5643},
+    "magnit": {"records": 21126, "resolved": 21126, "pending": 0, "invalid": 0, "candidates": 0,
+               "prices": 42252, "categories": 0, "assets": 21126},
 }
 
 
@@ -160,8 +167,11 @@ def _database_state(conn: sqlite3.Connection) -> dict[str, Any]:
     version_row = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
     ).fetchone()
-    if version_row is None or str(version_row[0]) != "1":
-        raise RuntimeError("Ожидалась S24 schema_version=1; миграцию в этом сценарии не выполняем")
+    if version_row is None or str(version_row[0]) != str(S24_SCHEMA_VERSION):
+        raise RuntimeError(
+            f"Ожидалась S24 schema_version={S24_SCHEMA_VERSION}; "
+            "миграцию в этом сценарии не выполняем"
+        )
     legacy = _legacy_fingerprint(conn)
     return {
         "quick_check": quick,
@@ -203,7 +213,7 @@ def validate_sources(source_dir: Path) -> list[dict[str, Any]]:
         module = spec["module_obj"]
         validator = getattr(module, spec["validator"])
         kwargs = {"expected_sha256": spec["expected_sha256"], "expected_count": spec["expected_count"]}
-        if spec["slug"] in {"chizhik", "perekrestok", "pyaterochka"}:
+        if spec["slug"] in {"chizhik", "perekrestok", "pyaterochka", "magnit"}:
             kwargs["enforce_reviewed_profile"] = True
         profile = validator(path, **kwargs)
         expected = EXPECTED_SOURCE_OUTCOMES[spec["slug"]]
@@ -233,7 +243,7 @@ def validate_sources(source_dir: Path) -> list[dict[str, Any]]:
             for field, expected_value in dixy_checks.items():
                 if profile.get(field) != expected_value:
                     raise RuntimeError(f"Dixy candidate profile mismatch: {field}={profile.get(field)!r}, expected={expected_value}")
-        print(f"[{i}/6] {spec['slug']}: {profile['source_record_count']:,} rows; SHA256 OK")
+        print(f"[{i}/{len(SOURCES)}] {spec['slug']}: {profile['source_record_count']:,} rows; SHA256 OK")
         profiles.append({
             "slug": spec["slug"],
             "retailer_key": spec["retailer_key"],
@@ -348,8 +358,8 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
     if (db_before["database_sha256"] != db_after_backup["database_sha256"]
             or db_before["wal_sha256"] != db_after_backup["wal_sha256"]):
         raise RuntimeError("Рабочая SQLite/WAL изменилась во время Backup API; backup сохранён, import не запускался")
-    if state["s24_schema_version"] != "1":
-        raise RuntimeError("Unexpected S24 schema version")
+    if state["s24_schema_version"] != str(S24_SCHEMA_VERSION):
+        raise RuntimeError("Unexpected S24 schema version; apply the reviewed migration separately")
 
     report = {
         "contract": "catalog-desk.s24-production-import-preflight",
@@ -433,7 +443,17 @@ def _query_counts(conn: sqlite3.Connection, source_specs: list[dict[str, Any]], 
         expected_pending = int(profile.get("pending_identity_records", 0))
         expected_invalid = int(profile.get("invalid_identity_records", 0))
         expected_prices = {k: int(v) for k, v in profile["price_field_presence_counts"].items() if int(v) > 0}
-        expected_assets = {k: int(v) for k, v in profile["image_url_classifications"].items() if int(v) > 0}
+        # Canonical adapters may call a URL "asset_candidate"; storage persists
+        # this candidate state as "image_candidate". Keep the translation explicit.
+        expected_assets: dict[str, int] = {}
+        for source_class, value in profile["image_url_classifications"].items():
+            count = int(value)
+            if count <= 0:
+                continue
+            storage_class = {
+                "asset_candidate": "image_candidate",
+            }.get(str(source_class), str(source_class))
+            expected_assets[storage_class] = expected_assets.get(storage_class, 0) + count
         expected_candidates = int(profile.get("url_identity_candidate_records", 0))
         expected_label = "pyaterochka" if retailer == "5ka" else retailer
         unexpected_labels = int(conn.execute(
@@ -517,12 +537,15 @@ def _query_counts(conn: sqlite3.Connection, source_specs: list[dict[str, Any]], 
         for r in import_rows
         if r["import_status"] == "committed" and int(r["committed_record_count"]) == int(r["source_record_count"])
     }
-    if len(import_rows) != 6 or actual_imports != expected_imports:
-        raise RuntimeError("retailer_catalog_imports does not contain exactly the six expected committed snapshots")
+    if len(import_rows) != len(source_specs) or actual_imports != expected_imports:
+        raise RuntimeError(
+            "retailer_catalog_imports does not contain exactly the expected "
+            f"{len(source_specs)} committed snapshots"
+        )
 
     counts = database_counts(conn)
     expected_totals = {
-        "retailer_catalog_imports": 6,
+        "retailer_catalog_imports": len(source_specs),
         "retailer_catalog_products": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["resolved"] for s in source_specs),
         "retailer_product_observations": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["records"] for s in source_specs),
         "retailer_product_identity_candidates": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["candidates"] for s in source_specs),
@@ -577,7 +600,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
     if not backup_path.is_file() or sha256_file(backup_path) != backup.get("sha256"):
         raise RuntimeError("Verified pre-import backup is missing or its SHA-256 changed")
 
-    print("=== REVALIDATE SIX SOURCE SNAPSHOTS ===")
+    print(f"=== REVALIDATE {len(SOURCES)} SOURCE SNAPSHOTS ===")
     source_specs = load_source_modules()
     profiles = _validate_profile_recheck(source_dir, preflight["source_profiles"])
     profile_by_slug = {x["slug"]: x["profile"] for x in profiles}
@@ -622,7 +645,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
                 raise RuntimeError(f"Working DB changed after preflight: {key}")
 
         # The only allowed pre-existing S24 state is either completely empty or a
-        # fully committed copy of exactly these six source snapshots (idempotent rerun).
+        # fully committed copy of exactly the configured source snapshots (idempotent rerun).
         counts_at_lock = state_at_lock["s24_data_counts"]
         is_empty = not any(counts_at_lock.values())
         print(f"S24 data tables initially empty: {is_empty}")
@@ -631,7 +654,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
             profile = profile_by_slug[spec["slug"]]
             module = spec["module_obj"]
             source_path = source_dir / spec["file"]
-            print(f"\n[{i}/6] Importing {spec['slug']} ({profile['source_record_count']:,} rows)")
+            print(f"\n[{i}/{len(source_specs)}] Importing {spec['slug']} ({profile['source_record_count']:,} rows)")
             first = ingest_one_source_bulk(
                 conn,
                 retailer=spec["retailer_key"],
@@ -681,7 +704,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
 
         conn.commit()
         committed = True
-        print("\nCOMMIT: all six retailer imports committed atomically")
+        print(f"\nCOMMIT: all {len(source_results)} retailer imports committed atomically")
     except Exception:
         if conn.in_transaction:
             conn.rollback()
@@ -721,7 +744,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
         "production_database_write_transaction_committed": bool(committed),
         "production_import_committed": bool(committed),
         "production_database_accessed_read_only": False,
-        "all_six_sources_committed": len(source_results) == 6,
+        "all_sources_committed": len(source_results) == len(source_specs),
         "idempotency_noop_confirmed_for_each_source": all(
             x["repeat_import"].get("skipped_existing_import") for x in source_results
         ),
@@ -746,7 +769,7 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Guarded S24.5 production import for six approved retailer snapshots")
+    parser = argparse.ArgumentParser(description="Guarded S24.6 production import for seven approved retailer snapshots")
     sub = parser.add_subparsers(dest="command", required=True)
 
     pre = sub.add_parser("preflight", help="validate sources and create a verified DB backup; no production writes")
@@ -755,7 +778,7 @@ def main() -> int:
     pre.add_argument("--backup-dir", required=True, type=Path)
     pre.add_argument("--report-out", required=True, type=Path)
 
-    apply = sub.add_parser("apply", help="atomically import all six sources into the working DB")
+    apply = sub.add_parser("apply", help="atomically import all seven sources into the working DB")
     apply.add_argument("--database", required=True, type=Path)
     apply.add_argument("--source-dir", required=True, type=Path)
     apply.add_argument("--preflight-report", required=True, type=Path)

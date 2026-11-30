@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import wraps
 import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-SCHEMA_VERSION = 1
-RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka")
+SCHEMA_VERSION = 2
+LEGACY_RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka")
+RETAILERS = LEGACY_RETAILERS + ("magnit",)
+_RETAILER_CHECK_TABLES = (
+    "retailer_catalog_imports",
+    "retailer_catalog_products",
+    "retailer_product_observations",
+)
 PRICE_FIELDS = (
     "price", "order_price", "old_price", "price_old", "promo_price",
     "price_min", "price_max", "discount_percent",
@@ -24,7 +31,7 @@ CREATE TABLE IF NOT EXISTS retailer_catalog_meta (
 
 CREATE TABLE IF NOT EXISTS retailer_catalog_imports (
     import_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka')),
+    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka','magnit')),
     source_file_name TEXT NOT NULL,
     source_sha256 TEXT NOT NULL CHECK (length(source_sha256)=64 AND source_sha256 NOT GLOB '*[^0-9a-f]*'),
     source_size_bytes INTEGER CHECK (source_size_bytes IS NULL OR source_size_bytes >= 0),
@@ -39,7 +46,7 @@ CREATE TABLE IF NOT EXISTS retailer_catalog_imports (
 -- Stable identities exist only for source-confirmed IDs. Pending observations do not create products.
 CREATE TABLE IF NOT EXISTS retailer_catalog_products (
     catalog_product_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka')),
+    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka','magnit')),
     external_product_id TEXT NOT NULL CHECK (length(external_product_id) > 0),
     first_external_id_type TEXT NOT NULL CHECK (first_external_id_type IN ('string','integer','number','boolean','unknown')),
     first_seen_at_utc TEXT,
@@ -54,7 +61,7 @@ CREATE TABLE IF NOT EXISTS retailer_product_observations (
     observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
     import_id INTEGER NOT NULL REFERENCES retailer_catalog_imports(import_id) ON DELETE RESTRICT,
     source_record_index INTEGER NOT NULL CHECK (source_record_index >= 0),
-    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka')),
+    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('auchan','globus','dixy','chizhik','perekrestok','5ka','magnit')),
     source_retailer_label TEXT,
     catalog_product_id INTEGER,
     identity_status TEXT NOT NULL CHECK (identity_status IN ('resolved','pending','invalid')),
@@ -206,28 +213,323 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+def _retailer_check_values(conn: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        (table,),
+    ).fetchone()
+    if row is None or not row[0]:
+        raise RuntimeError(f"Missing CREATE TABLE SQL for {table}")
+
+    matches = list(re.finditer(
+        r"CHECK\s*\(\s*retailer_key\s+IN\s*\((?P<values>[^()]*)\)\s*\)",
+        str(row[0]),
+        flags=re.IGNORECASE | re.DOTALL,
+    ))
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Expected exactly one retailer_key CHECK constraint in {table}; "
+            f"found {len(matches)}"
+        )
+
+    raw_values = matches[0].group("values")
+    values = re.findall(r"'((?:''|[^'])*)'", raw_values)
+    residue = re.sub(r"'(?:''|[^'])*'|[\s,]", "", raw_values)
+    if residue or not values:
+        raise RuntimeError(f"Unsupported retailer_key CHECK expression in {table}")
+    return tuple(value.replace("''", "'") for value in values)
+
+
+def _replace_retailer_check(
+    create_sql: str,
+    expected_old: tuple[str, ...],
+    new_values: tuple[str, ...],
+    table: str,
+) -> str:
+    matches = list(re.finditer(
+        r"CHECK\s*\(\s*retailer_key\s+IN\s*\((?P<values>[^()]*)\)\s*\)",
+        create_sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    ))
+    if len(matches) != 1:
+        raise RuntimeError(f"Cannot safely rewrite retailer CHECK for {table}")
+    match = matches[0]
+
+    current_values = _retailer_check_values_from_sql(create_sql, table)
+    if current_values != expected_old:
+        raise RuntimeError(
+            f"Unexpected retailer CHECK in {table}: "
+            f"expected {expected_old}, found {current_values}"
+        )
+
+    rendered = "CHECK (retailer_key IN (" + ",".join(
+        "'" + value.replace("'", "''") + "'" for value in new_values
+    ) + "))"
+    return create_sql[:match.start()] + rendered + create_sql[match.end():]
+
+
+def _retailer_check_values_from_sql(create_sql: str, table: str) -> tuple[str, ...]:
+    matches = list(re.finditer(
+        r"CHECK\s*\(\s*retailer_key\s+IN\s*\((?P<values>[^()]*)\)\s*\)",
+        create_sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    ))
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one retailer CHECK expression in {table}")
+    raw_values = matches[0].group("values")
+    values = re.findall(r"'((?:''|[^'])*)'", raw_values)
+    residue = re.sub(r"'(?:''|[^'])*'|[\s,]", "", raw_values)
+    if residue or not values:
+        raise RuntimeError(f"Unsupported retailer CHECK expression in {table}")
+    return tuple(value.replace("''", "'") for value in values)
+
+
+def _rebuild_retailer_check_tables(
+    conn: sqlite3.Connection,
+    old_retailers: tuple[str, ...],
+    new_retailers: tuple[str, ...],
+) -> None:
+    # Caller must own an explicit transaction and disable FK enforcement before it.
+    if not conn.in_transaction:
+        raise RuntimeError("Table rebuild requires an active transaction")
+    if int(conn.execute("PRAGMA foreign_keys").fetchone()[0]) != 0:
+        raise RuntimeError("Table rebuild requires PRAGMA foreign_keys=OFF")
+
+    for table in _RETAILER_CHECK_TABLES:
+        table_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+        if table_row is None or not table_row[0]:
+            raise RuntimeError(f"Cannot migrate missing S24 table: {table}")
+
+        create_sql = str(table_row[0])
+        actual_retailers = _retailer_check_values(conn, table)
+        if actual_retailers != old_retailers:
+            raise RuntimeError(
+                f"Refusing unexpected schema in {table}: "
+                f"expected retailer CHECK {old_retailers}, found {actual_retailers}"
+            )
+
+        ancillary = conn.execute(
+            "SELECT type,name,sql FROM sqlite_master "
+            "WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL "
+            "ORDER BY type,name",
+            (table,),
+        ).fetchall()
+
+        columns = [
+            str(row[1])
+            for row in conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+        ]
+        if not columns:
+            raise RuntimeError(f"Cannot read columns for {table}")
+
+        before_count = int(
+            conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+        )
+        sequence_row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name=?",
+            (table,),
+        ).fetchone()
+        old_sequence = int(sequence_row[0]) if sequence_row is not None else None
+
+        temporary = f"__s24_migrate_{table}"
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name=?",
+            (temporary,),
+        ).fetchone():
+            raise RuntimeError(f"Temporary migration table already exists: {temporary}")
+
+        escaped = re.escape(table)
+        create_name_pattern = re.compile(
+            r"^(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)"
+            + r'(?:"' + escaped + r'"|`' + escaped + r'`|\[' + escaped + r'\]|' + escaped + r')'
+            + r"(\s*\()",
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        renamed_sql, replacements = create_name_pattern.subn(
+            lambda match: match.group(1) + '"' + temporary + '"' + match.group(2),
+            create_sql,
+            count=1,
+        )
+        if replacements != 1:
+            raise RuntimeError(f"Cannot safely rename CREATE TABLE SQL for {table}")
+
+        renamed_sql = _replace_retailer_check(
+            renamed_sql,
+            old_retailers,
+            new_retailers,
+            table,
+        )
+        conn.execute(renamed_sql)
+
+        quoted_columns = ",".join('"' + column.replace('"', '""') + '"' for column in columns)
+        conn.execute(
+            f'INSERT INTO "{temporary}" ({quoted_columns}) '
+            f'SELECT {quoted_columns} FROM "{table}"'
+        )
+        copied_count = int(
+            conn.execute(f'SELECT COUNT(*) FROM "{temporary}"').fetchone()[0]
+        )
+        if copied_count != before_count:
+            raise RuntimeError(
+                f"Row-copy mismatch for {table}: before={before_count}, copied={copied_count}"
+            )
+
+        conn.execute(f'DROP TABLE "{table}"')
+        conn.execute(f'ALTER TABLE "{temporary}" RENAME TO "{table}"')
+
+        for item in ancillary:
+            if not item[2]:
+                continue
+            conn.execute(str(item[2]))
+
+        if old_sequence is not None:
+            new_sequence_row = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name=?",
+                (table,),
+            ).fetchone()
+            new_sequence = (
+                int(new_sequence_row[0]) if new_sequence_row is not None else 0
+            )
+            desired_sequence = max(old_sequence, new_sequence)
+            if new_sequence_row is None:
+                conn.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
+                    (table, desired_sequence),
+                )
+            else:
+                conn.execute(
+                    "UPDATE sqlite_sequence SET seq=? WHERE name=?",
+                    (desired_sequence, table),
+                )
+
+        final_count = int(
+            conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+        )
+        if final_count != before_count:
+            raise RuntimeError(
+                f"Post-rebuild row-count mismatch for {table}: "
+                f"before={before_count}, after={final_count}"
+            )
+
+        final_retailers = _retailer_check_values(conn, table)
+        if final_retailers != new_retailers:
+            raise RuntimeError(
+                f"Post-rebuild retailer CHECK mismatch for {table}: {final_retailers}"
+            )
+
+
+def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
+    if conn.in_transaction:
+        raise RuntimeError(
+            "S24 schema migration requires a connection with no active transaction"
+        )
+
+    original_foreign_keys = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    if original_foreign_keys not in (0, 1):
+        raise RuntimeError("Unexpected SQLite foreign_keys setting")
+
+    if original_foreign_keys:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        if int(conn.execute("PRAGMA foreign_keys").fetchone()[0]) != 0:
+            raise RuntimeError("Could not disable SQLite foreign-key enforcement for migration")
+
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        marker = conn.execute(
+            "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+        ).fetchone()
+        if marker is None or str(marker[0]) != "1":
+            raise RuntimeError(
+                "S24 v1 migration requires schema_version marker exactly equal to '1'"
+            )
+
+        _rebuild_retailer_check_tables(conn, LEGACY_RETAILERS, RETAILERS)
+
+        updated = conn.execute(
+            "UPDATE retailer_catalog_meta SET meta_value=? "
+            "WHERE meta_key='schema_version' AND meta_value='1'",
+            (str(SCHEMA_VERSION),),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("Could not advance S24 schema marker from v1 to v2")
+
+        _validate_schema(conn)
+
+        violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(
+                f"S24 migration produced {len(violations)} foreign-key violation(s)"
+            )
+
+        quick_check = str(conn.execute("PRAGMA quick_check").fetchone()[0])
+        if quick_check != "ok":
+            raise RuntimeError(f"S24 migration quick_check failed: {quick_check}")
+
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
+        conn.execute(f"PRAGMA foreign_keys={original_foreign_keys}")
+        restored = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+        if restored != original_foreign_keys:
+            raise RuntimeError("Could not restore original SQLite foreign_keys setting")
+
+    post_fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if post_fk:
+        raise RuntimeError(
+            f"S24 migration post-check found {len(post_fk)} foreign-key violation(s)"
+        )
+    post_quick = str(conn.execute("PRAGMA quick_check").fetchone()[0])
+    if post_quick != "ok":
+        raise RuntimeError(f"S24 migration post quick_check failed: {post_quick}")
+
+
 def apply_schema(conn: sqlite3.Connection) -> bool:
-    """Apply additive S24.3 tables in a savepoint. Never changes legacy schema_meta/user_version."""
     current = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
     ).fetchone() if _table_exists(conn, "retailer_catalog_meta") else None
+
     if current is not None:
-        version = int(current[0])
-        if version > SCHEMA_VERSION:
-            raise RuntimeError(f"S24 schema {version} is newer than this code ({SCHEMA_VERSION})")
+        try:
+            version = int(current[0])
+        except (TypeError, ValueError):
+            raise RuntimeError(f"Invalid S24 schema version marker: {current[0]!r}") from None
+
+        if version == 1:
+            _migrate_v1_to_v2(conn)
+            return True
         if version == SCHEMA_VERSION:
             _validate_schema(conn)
             return False
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"S24 schema {version} is newer than this code ({SCHEMA_VERSION})"
+            )
+        raise RuntimeError(f"Unsupported S24 schema version: {version}")
 
-    # Refuse incompatible pre-existing S24 table names before creating any object.
+    # A database with legacy S24 tables but no version marker is not silently
+    # adopted as v2: validation below checks the actual table constraints.
     for table, required in _required_columns().items():
         if _table_exists(conn, table):
-            actual = {str(row[1]) for row in conn.execute(f"PRAGMA table_info(\"{table}\")")}
+            actual = {
+                str(row[1])
+                for row in conn.execute(f'PRAGMA table_info("{table}")')
+            }
             missing = required - actual
             if missing:
-                raise RuntimeError(f"Pre-existing S24 table {table} is incompatible: missing {sorted(missing)}")
+                raise RuntimeError(
+                    f"Pre-existing S24 table {table} is incompatible: missing {sorted(missing)}"
+                )
 
-    conn.execute("SAVEPOINT s24_schema_v1")
+    conn.execute("SAVEPOINT s24_schema_v2")
     try:
         statement = ""
         for line in DDL.splitlines():
@@ -238,19 +540,20 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
                 if sql:
                     conn.execute(sql)
         if statement.strip():
-            raise sqlite3.OperationalError("Incomplete S24.3 DDL statement")
+            raise sqlite3.OperationalError("Incomplete S24 DDL statement")
+
         _validate_schema(conn)
         conn.execute(
             "INSERT INTO retailer_catalog_meta(meta_key,meta_value) VALUES('schema_version',?) "
             "ON CONFLICT(meta_key) DO UPDATE SET meta_value=excluded.meta_value",
             (str(SCHEMA_VERSION),),
         )
-        conn.execute("RELEASE SAVEPOINT s24_schema_v1")
+        conn.execute("RELEASE SAVEPOINT s24_schema_v2")
         return True
     except Exception:
         try:
-            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v1")
-            conn.execute("RELEASE SAVEPOINT s24_schema_v1")
+            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v2")
+            conn.execute("RELEASE SAVEPOINT s24_schema_v2")
         except sqlite3.Error:
             pass
         raise
@@ -280,12 +583,25 @@ def _validate_schema(conn: sqlite3.Connection) -> None:
     missing_tables = set(_required_columns()) - _existing_tables(conn)
     if missing_tables:
         raise RuntimeError(f"S24 schema tables are missing: {sorted(missing_tables)}")
+
     for table, required in _required_columns().items():
-        actual = {str(row[1]) for row in conn.execute(f"PRAGMA table_info(\"{table}\")")}
+        actual = {
+            str(row[1])
+            for row in conn.execute(f'PRAGMA table_info("{table}")')
+        }
         missing = required - actual
         if missing:
-            raise RuntimeError(f"S24 schema table {table} has incompatible columns: {sorted(missing)}")
+            raise RuntimeError(
+                f"S24 schema table {table} has incompatible columns: {sorted(missing)}"
+            )
 
+    for table in _RETAILER_CHECK_TABLES:
+        actual_retailers = _retailer_check_values(conn, table)
+        if actual_retailers != RETAILERS:
+            raise RuntimeError(
+                f"S24 schema table {table} has incompatible retailer_key CHECK: "
+                f"expected {RETAILERS}, found {actual_retailers}"
+            )
 
 def _required_tables() -> set[str]:
     return set(_required_columns())

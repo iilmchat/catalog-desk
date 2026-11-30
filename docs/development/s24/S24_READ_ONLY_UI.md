@@ -1,16 +1,16 @@
-# S24.5 — read-only multi-retailer catalog UI
+# S24.6 — read-only multi-retailer catalog UI
 
 ## Scope
 
-S24 is a parallel catalog model for the six committed retailer snapshots: Auchan (`auchan`), Globus (`globus`), Dixy (`dixy`), Chizhik (`chizhik`), Perekrestok (`perekrestok`) and Pyaterochka (`5ka`). It is not an extension of the legacy `chain + SAP + PLU` model.
+S24 is a parallel catalog model for seven retailer sources: Auchan (`auchan`), Globus (`globus`), Dixy (`dixy`), Chizhik (`chizhik`), Perekrestok (`perekrestok`), Pyaterochka (`5ka`) and Magnit (`magnit`). It is not an extension of the legacy `chain + SAP + PLU` model.
 
-The S24 workspace is a read-only view of the existing S24 schema v1. It does not create tables, migrate data, import JSON, download images, resolve identity candidates, or enqueue enrichment.
+The S24 workspace is a read-only view of the S24 schema. New installations use schema v2; the read model remains compatible with v1 during a controlled migration rollout. It does not create tables, migrate data, import JSON, download images, resolve identity candidates, or enqueue enrichment.
 
 ## Read-only contract
 
 - `s24/read_model_v1.py` is the UI query layer for S24 tables.
 - Connections use SQLite URI `mode=ro` and `PRAGMA query_only=ON`.
-- The read model checks that all nine S24 tables exist and that `schema_version=1`; unavailable schema returns `available=false`.
+- The read model checks that all nine S24 tables exist and that `schema_version` is either `1` or `2`; unavailable schema returns `available=false`. New storage and importer code require v2.
 - The HTTP routes are GET-only:
   - `GET /api/s24/summary`
   - `GET /api/s24/products?retailer=all&identity_status=all&q=&page=1&page_size=25`
@@ -20,7 +20,7 @@ The S24 workspace is a read-only view of the existing S24 schema v1. It does not
 
 ## UI sections
 
-1. **S24 summary:** six retailer rows, confirmed product counts, observations, resolved/pending/invalid identities, price/category/asset observations and candidates.
+1. **S24 summary:** seven retailer rows, confirmed product counts, observations, resolved/pending/invalid identities, price/category/asset observations and candidates.
 2. **Import journal:** source filename, abbreviated SHA-256, source/committed record counts, import status and timestamp.
 3. **Observation browser:** retailer and identity filters, text search, pagination; rows represent source observations and are not collapsed into product rows.
 4. **Observation detail:** raw source JSON, source/import metadata, raw price fields, category observations, asset classifications and identity candidates.
@@ -37,7 +37,7 @@ The S24 workspace is a read-only view of the existing S24 schema v1. It does not
 
 ## Verified smoke
 
-The local disposable-database HTTP/API smoke report is [S24_5_UI_SMOKE_20261127.md](S24_5_UI_SMOKE_20261127.md). It records 114 local tests, read-only S24 API checks, six import entries, source DB/WAL unchanged, and the remaining manual graphical-browser acceptance.
+The historical S24.5 disposable-database HTTP/API smoke report is [S24_5_UI_SMOKE_20261127.md](S24_5_UI_SMOKE_20261127.md). It records the six-source test baseline at that time; it does not constitute a Magnit production import or browser acceptance for the expanded source set.
 
 ## Tests
 
@@ -47,4 +47,4 @@ The local disposable-database HTTP/API smoke report is [S24_5_UI_SMOKE_20261127.
 
 ## Current source boundaries
 
-S24.5 includes only the six pinned source snapshots recorded in [S24_5_PRODUCTION_IMPORT.md](S24_5_PRODUCTION_IMPORT.md). Magnit, Verny and Tvoydom are not part of this schema/import snapshot and must not be shown as imported in the S24 screen. The later Pyaterochka file with 7,134 records is a different snapshot from the committed 5,643-record import baseline. `dixy_details.json` is a separate detail stream, not a seventh catalog.
+The S24 v2 storage/import contract supports the six established source snapshots plus the reviewed Magnit snapshot (21,126 records). This code change does not run a production import: Magnit must not be displayed as imported until a separately authorized apply completes. Verny and Tvoydom remain outside this source set. The later Pyaterochka file with 7,134 records is a different snapshot from the committed 5,643-record baseline. `dixy_details.json` is a separate detail stream, not an additional catalog.
