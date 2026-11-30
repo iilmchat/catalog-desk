@@ -126,7 +126,7 @@ class S24ReadModelTests(unittest.TestCase):
     def test_summary_aggregates_network_counts_without_merging_identities(self):
         data = get_summary(self.db)
         self.assertTrue(data["available"])
-        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["schema_version"], 2)
         self.assertEqual(data["totals"]["observations"], 2)
         self.assertEqual(data["totals"]["confirmed_products"], 1)
         self.assertEqual(data["totals"]["pending_observations"], 1)
@@ -136,6 +136,14 @@ class S24ReadModelTests(unittest.TestCase):
         self.assertEqual(dixy["confirmed_products"], 1)
         self.assertEqual(dixy["pending_observations"], 1)
         self.assertEqual(dixy["unverified_candidates"], 1)
+
+    def test_summary_includes_magnit_even_without_an_import(self):
+        data = get_summary(self.db)
+        magnit = next(row for row in data["retailers"] if row["retailer_key"] == "magnit")
+        self.assertEqual(magnit["title"], "Магнит")
+        self.assertEqual(magnit["import_count"], 0)
+        self.assertEqual(magnit["observations"], 0)
+        self.assertEqual(magnit["confirmed_products"], 0)
 
     def test_observation_list_filters_and_returns_separate_raw_price_fields(self):
         data = list_observations(self.db, retailer_key="dixy", identity_status="pending")

@@ -283,6 +283,8 @@ def validate_magnit_source(
         "source_size_bytes": before["size_bytes"],
         "source_mtime_utc": before["mtime_utc"],
         "source_record_count": record_count,
+        "expected_category_observation_count": 0,
+        "expected_asset_observation_count": record_count,
         "unique_external_ids": len(ids),
         "duplicate_external_ids": record_count - len(ids),
         "external_id_types": id_types,

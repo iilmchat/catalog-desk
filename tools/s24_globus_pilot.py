@@ -21,7 +21,7 @@ from typing import Any, Iterator
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from s24.schema_v1 import PRICE_FIELDS, classify_asset_url, connect  # noqa: E402
+from s24.schema_v1 import SCHEMA_VERSION, PRICE_FIELDS, classify_asset_url, connect  # noqa: E402
 from s24.storage_v1 import database_counts, ingest_one_source_bulk  # noqa: E402
 
 RETAILER = "globus"
@@ -361,8 +361,8 @@ def copy_database_read_only(source_db: Path, destination_db: Path) -> dict[str, 
             raise RuntimeError(f"Source DB is missing S24 tables: {sorted(missing)}")
         schema_version = target.execute(
             "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'").fetchone()
-        if schema_version is None or schema_version[0] != "1":
-            raise RuntimeError("S24 schema_version is not 1")
+        if schema_version is None or str(schema_version[0]) != str(SCHEMA_VERSION):
+            raise RuntimeError(f"S24 schema_version is not {SCHEMA_VERSION}")
         initial_counts = s24_table_counts(target)
         if any(initial_counts.values()):
             raise RuntimeError(f"Expected empty S24 data tables before pilot, found: {initial_counts}")

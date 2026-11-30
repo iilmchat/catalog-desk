@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka")
+RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka", "magnit")
 RETAILER_TITLES = {
     "auchan": "Ашан",
     "globus": "Глобус",
@@ -20,6 +20,7 @@ RETAILER_TITLES = {
     "chizhik": "Чижик",
     "perekrestok": "Перекрёсток",
     "5ka": "Пятёрочка",
+    "magnit": "Магнит",
 }
 REQUIRED_TABLES = {
     "retailer_catalog_meta",
@@ -65,7 +66,7 @@ def _schema_state(conn: sqlite3.Connection) -> tuple[bool, str | None]:
     ).fetchone()
     if row is None:
         return False, "S24 schema version marker is missing"
-    if str(row[0]) != "1":
+    if str(row[0]) not in {"1", "2"}:
         return False, f"Unsupported S24 schema version: {row[0]}"
     return True, None
 
@@ -91,6 +92,10 @@ def get_summary(database: str | Path) -> dict[str, Any]:
                 "retailers": [],
                 "totals": {},
             }
+
+        schema_version = int(conn.execute(
+            "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+        ).fetchone()[0])
 
         products = _group_counts(
             conn,
@@ -213,7 +218,7 @@ def get_summary(database: str | Path) -> dict[str, Any]:
         }
         return {
             "available": True,
-            "schema_version": 1,
+            "schema_version": schema_version,
             "retailers": retailer_rows,
             "totals": totals,
         }

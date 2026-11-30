@@ -121,6 +121,21 @@ class MagnitProfileTests(unittest.TestCase):
         self.assertEqual(SOURCE_RETAILER_VALUE, "magnit")
         self.assertEqual(len(EXPECTED_SOURCE_SHA256), 64)
 
+    def test_profile_reports_storage_observation_totals(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "source.json"
+            path.write_text(
+                json.dumps([{"retailer": "magnit", "product_id": "42"}]),
+                encoding="utf-8",
+            )
+            profile = validate_magnit_source(
+                path, expected_sha256=None, expected_count=None,
+                enforce_reviewed_profile=False,
+            )
+            self.assertEqual(profile["expected_category_observation_count"], 0)
+            self.assertEqual(profile["expected_asset_observation_count"], 1)
+            self.assertEqual(profile["image_url_classifications"], {"missing": 1})
+
     def test_duplicate_ids_detected(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "source.json"

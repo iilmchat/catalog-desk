@@ -16,19 +16,20 @@ from tools import (
     s24_chizhik_pilot,
     s24_perekrestok_pilot,
     s24_pyaterochka_pilot,
+    s24_magnit_pilot,
 )
 
 
 class ProductionImportPackageTests(unittest.TestCase):
     def test_reviewed_aggregate_totals(self):
         expected = {
-            "source_records": 159758,
-            "confirmed_products": 152874,
+            "source_records": 180884,
+            "confirmed_products": 174000,
             "pending_observations": 6884,
             "identity_candidates": 6593,
-            "price_observations": 767683,
+            "price_observations": 809935,
             "category_observations": 324760,
-            "asset_observations": 159758,
+            "asset_observations": 180884,
         }
         actual = {
             "source_records": sum(x["records"] for x in s24_production_expected().values()),
@@ -41,7 +42,7 @@ class ProductionImportPackageTests(unittest.TestCase):
         }
         self.assertEqual(actual, expected)
 
-    def test_all_six_mappers_share_storage_and_import_in_one_transaction(self):
+    def test_all_seven_mappers_share_storage_and_import_in_one_transaction(self):
         mappers = [
             ("auchan", "auchan_products.json", s24_auchan_pilot,
              [{"retailer": "auchan", "product_id": 101, "name": "A", "price": 10,
@@ -63,6 +64,13 @@ class ProductionImportPackageTests(unittest.TestCase):
              [{"retailer": "pyaterochka", "product_id": "501", "name": "5", "price_min": 16,
                "price_max": 17, "category_slug": "food", "url": "https://5ka.test/5",
                "image_url": "https://img.test/5.jpg"}]),
+            ("magnit", "magnit_products.json", s24_magnit_pilot,
+             [{"retailer": "magnit", "product_id": "601", "store_code": "992301",
+               "name": "M", "price": 18, "old_price": 20,
+               "category_id": "cat-1", "category_slug": "cat-1",
+               "url": "https://magnit.ru/product/601",
+               "image_url": "https://images-foodtech.magnit.ru/test.jpg",
+               "scraped_at": "2026-11-27T11:04:23+00:00"}]),
         ]
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
@@ -95,11 +103,48 @@ class ProductionImportPackageTests(unittest.TestCase):
                     self.assertEqual(repeat["inserted_observations"], 0)
             conn.commit()
             counts = database_counts(conn)
-            self.assertEqual(counts["retailer_catalog_imports"], 6)
-            self.assertEqual(counts["retailer_product_observations"], 6)
-            self.assertEqual(counts["retailer_catalog_products"], 5)
+            self.assertEqual(counts["retailer_catalog_imports"], 7)
+            self.assertEqual(counts["retailer_product_observations"], 7)
+            self.assertEqual(counts["retailer_catalog_products"], 6)
             self.assertEqual(counts["retailer_product_identity_candidates"], 1)
-            self.assertEqual(counts["retailer_product_asset_observations"], 6)
+            self.assertEqual(counts["retailer_product_asset_observations"], 7)
+
+            magnit_observation = conn.execute(
+                "SELECT observation_id,category_slug,category_id,raw_record_json "
+                "FROM retailer_product_observations WHERE retailer_key='magnit'"
+            ).fetchone()
+            self.assertEqual(magnit_observation["category_slug"], "cat-1")
+            self.assertEqual(magnit_observation["category_id"], "cat-1")
+            self.assertEqual(json.loads(magnit_observation["raw_record_json"])["store_code"], "992301")
+
+            magnit_prices = {
+                row["field_name"]: (row["raw_value_json"], row["semantic_role"], row["currency_status"])
+                for row in conn.execute(
+                    "SELECT field_name,raw_value_json,semantic_role,currency_status "
+                    "FROM retailer_product_price_observations WHERE observation_id=?",
+                    (magnit_observation["observation_id"],),
+                )
+            }
+            self.assertEqual(set(magnit_prices), {"price", "old_price"})
+            self.assertEqual(magnit_prices["price"], ("18", "unclassified", "not_declared"))
+            self.assertEqual(magnit_prices["old_price"], ("20", "unclassified", "not_declared"))
+
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM retailer_product_category_observations c "
+                    "JOIN retailer_product_observations o USING(observation_id) "
+                    "WHERE o.retailer_key='magnit'"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT url_classification FROM retailer_product_asset_observations "
+                    "WHERE observation_id=?",
+                    (magnit_observation["observation_id"],),
+                ).fetchone()[0],
+                "image_candidate",
+            )
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM retailer_product_observations WHERE retailer_key='dixy' AND identity_status='pending'"
             ).fetchone()[0], 1)
@@ -144,6 +189,7 @@ def s24_production_expected():
         "chizhik": {"records": 3231, "resolved": 3231, "pending": 0, "candidates": 0, "prices": 6462, "categories": 3657, "assets": 3231},
         "perekrestok": {"records": 6002, "resolved": 6002, "pending": 0, "candidates": 0, "prices": 8022, "categories": 0, "assets": 6002},
         "pyaterochka": {"records": 5643, "resolved": 5643, "pending": 0, "candidates": 0, "prices": 11286, "categories": 0, "assets": 5643},
+        "magnit": {"records": 21126, "resolved": 21126, "pending": 0, "candidates": 0, "prices": 42252, "categories": 0, "assets": 21126},
     }
 
 
@@ -182,6 +228,14 @@ class ProductionApplyFlowTests(unittest.TestCase):
              [{"retailer": "pyaterochka", "product_id": "501", "price_min": 16, "price_max": 17,
                "category_slug": "food", "url": "https://5ka.test/5", "image_url": "https://img.test/5.jpg"}],
              {"price_min": 1, "price_max": 1}, 1, 0, 0, 0),
+            ("magnit", "magnit_products.json", s24_magnit_pilot,
+             [{"retailer": "magnit", "product_id": "601", "store_code": "992301",
+               "name": "M", "price": 18, "old_price": 20,
+               "category_id": "cat-1", "category_slug": "cat-1",
+               "url": "https://magnit.ru/product/601",
+               "image_url": "https://images-foodtech.magnit.ru/test.jpg",
+               "scraped_at": "2026-11-27T11:04:23+00:00"}],
+             {"price": 1, "old_price": 1}, 1, 0, 0, 0),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -192,7 +246,7 @@ class ProductionApplyFlowTests(unittest.TestCase):
             preflight_path = root / "preflight.json"
             report_path = root / "final_report.json"
 
-            # Create an isolated S24 database with schema v1 and no source data.
+            # Create an isolated S24 database with schema v2 and no source data.
             db = sqlite3.connect(db_path)
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -242,7 +296,9 @@ class ProductionApplyFlowTests(unittest.TestCase):
                     "price_field_presence_counts": price_fields,
                     "expected_category_observation_count": cats,
                     "expected_asset_observation_count": 1,
-                    "image_url_classifications": {"image_candidate": 1},
+                    "image_url_classifications": (
+                        {"asset_candidate": 1} if slug == "magnit" else {"image_candidate": 1}
+                    ),
                 }
                 source_profiles.append({
                     "slug": slug,
@@ -284,13 +340,13 @@ class ProductionApplyFlowTests(unittest.TestCase):
 
             self.assertTrue(report["production_import_committed"])
             self.assertTrue(report["production_database_modified"])
-            self.assertTrue(report["all_six_sources_committed"])
+            self.assertTrue(report["all_sources_committed"])
             self.assertTrue(report["idempotency_noop_confirmed_for_each_source"])
-            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_catalog_imports"], 6)
-            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_product_observations"], 6)
-            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_catalog_products"], 5)
+            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_catalog_imports"], 7)
+            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_product_observations"], 7)
+            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_catalog_products"], 6)
             self.assertEqual(report["verification_after_commit"]["totals"]["retailer_product_identity_candidates"], 1)
-            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_product_asset_observations"], 6)
+            self.assertEqual(report["verification_after_commit"]["totals"]["retailer_product_asset_observations"], 7)
             self.assertTrue(report_path.is_file())
 
             # A second apply with the same preflight/source snapshot must be a no-op.

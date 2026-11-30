@@ -11,7 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from .schema_v1 import finalize_import, record_observation, register_import, utc_now
+from .schema_v1 import RETAILERS, finalize_import, record_observation, register_import, utc_now
 
 CANONICAL_CONTRACT = "catalog-desk.canonical-product"
 CANONICAL_SCHEMA_VERSION = 1
@@ -51,7 +51,7 @@ def canonical_to_storage_dto(document: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("source_record_raw must be an object")
 
-    if retailer not in {"auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka"}:
+    if retailer not in RETAILERS:
         raise ValueError(f"Unsupported retailer key: {retailer!r}")
     if identity.get("status") not in {"resolved", "pending", "invalid"}:
         raise ValueError("Invalid identity status")
@@ -135,7 +135,7 @@ def canonical_to_storage_dto(document: dict[str, Any]) -> dict[str, Any]:
 
     scraped_raw = observation.get("scraped_at_raw")
     scraped_utc, scraped_status = _parse_scraped_at(scraped_raw, raw)
-    source_id_field = "product_id"  # the six approved source JSON contracts use product_id
+    source_id_field = "product_id"  # all seven approved source JSON contracts use product_id
 
     image_classification = links.get("image_url_classification")
     image_classification = {
