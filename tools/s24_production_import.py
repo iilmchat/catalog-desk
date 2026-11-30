@@ -325,9 +325,13 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
 
     print("\n=== WORKING DB READ-ONLY CHECK ===")
     db_before = db_file_state(database)
+    source_specs = load_source_modules()
     conn = _connect_readonly(database)
     try:
         state = _database_state(conn)
+        initial_s24_state = _classify_s24_state(
+            conn, source_specs, profiles, allow_complete=False
+        )
     finally:
         conn.close()
     if state["legacy_object_count"] != 24:
@@ -340,11 +344,6 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
             f"Неожиданные SQLite settings: journal_mode={state['journal_mode']}, "
             f"user_version={state['user_version']}"
         )
-    if any(state["s24_data_counts"].values()):
-        raise RuntimeError(
-            "Рабочие S24 data tables уже не пустые. Автоматически смешивать данные с пилотами нельзя. "
-            f"Current counts: {state['s24_data_counts']}"
-        )
     db_after_read = db_file_state(database)
     if (db_before["database_sha256"] != db_after_read["database_sha256"]
             or db_before["wal_sha256"] != db_after_read["wal_sha256"]):
@@ -354,6 +353,15 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
     backup_path = backup_dir / f"pyaterochka_catalog_v9_before_s24_5_production_import_{stamp}.sqlite3"
     print("\n=== CREATE SQLITE BACKUP ===")
     backup = create_backup(database, backup_path, state)
+    backup_conn = _connect_readonly(backup_path)
+    try:
+        backup_s24_state = _classify_s24_state(
+            backup_conn, source_specs, profiles, allow_complete=False
+        )
+    finally:
+        backup_conn.close()
+    if backup_s24_state["kind"] != initial_s24_state["kind"]:
+        raise RuntimeError("Backup S24 baseline state does not match the working database")
     db_after_backup = db_file_state(database)
     if (db_before["database_sha256"] != db_after_backup["database_sha256"]
             or db_before["wal_sha256"] != db_after_backup["wal_sha256"]):
@@ -365,6 +373,8 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
         "contract": "catalog-desk.s24-production-import-preflight",
         "schema_version": 1,
         "mode": "preflight_backup_only_no_production_writes",
+        "initial_s24_state": initial_s24_state["kind"],
+        "existing_import_baseline": initial_s24_state["verification"],
         "created_at_utc": utc_now(),
         "production_database": str(database),
         "source_directory": str(source_dir),
@@ -393,6 +403,10 @@ def run_preflight(database: Path, source_dir: Path, backup_dir: Path, report_out
     print(f"\nPREFLIGHT_REPORT={report_out}")
     print(f"BACKUP={backup_path}")
     print(f"BACKUP_SHA256={backup['sha256']}")
+    print(f"INITIAL_S24_STATE={initial_s24_state['kind']}")
+    print("EXISTING_SIX_IMPORTS_VERIFIED="
+          + ("PASS" if initial_s24_state["kind"] == "six_retailer_incremental" else "NOT_APPLICABLE"))
+    print("MAGNIT_PREEXISTING_ROWS=0")
     print("Production DB writes: NONE")
     return report
 
@@ -549,7 +563,9 @@ def _query_counts(conn: sqlite3.Connection, source_specs: list[dict[str, Any]], 
         "retailer_catalog_products": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["resolved"] for s in source_specs),
         "retailer_product_observations": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["records"] for s in source_specs),
         "retailer_product_identity_candidates": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["candidates"] for s in source_specs),
-        "retailer_identity_resolution_events": 0,
+        "retailer_identity_resolution_events": sum(
+            EXPECTED_SOURCE_OUTCOMES[s["slug"]].get("resolution_events", 0) for s in source_specs
+        ),
         "retailer_product_price_observations": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["prices"] for s in source_specs),
         "retailer_product_category_observations": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["categories"] for s in source_specs),
         "retailer_product_asset_observations": sum(EXPECTED_SOURCE_OUTCOMES[s["slug"]]["assets"] for s in source_specs),
@@ -580,6 +596,44 @@ def _query_counts(conn: sqlite3.Connection, source_specs: list[dict[str, Any]], 
             "verified_asset_rows": verified_assets}
 
 
+def _classify_s24_state(
+    conn: sqlite3.Connection,
+    source_specs: list[dict[str, Any]],
+    profiles: list[dict[str, Any]],
+    *,
+    allow_complete: bool,
+) -> dict[str, Any]:
+    """Accept only an empty DB, the exact six-source baseline, or (for reruns) all seven."""
+    baseline_specs = [spec for spec in source_specs if spec["slug"] != "magnit"]
+    baseline_slugs = {spec["slug"] for spec in baseline_specs}
+    baseline_profiles = [item for item in profiles if item["slug"] in baseline_slugs]
+
+    try:
+        baseline = _query_counts(conn, baseline_specs, baseline_profiles)
+        return {"kind": "six_retailer_incremental", "verification": baseline}
+    except RuntimeError as baseline_error:
+        baseline_message = str(baseline_error)
+
+    if allow_complete:
+        try:
+            complete = _query_counts(conn, source_specs, profiles)
+            return {"kind": "complete_seven_retailers", "verification": complete}
+        except RuntimeError as complete_error:
+            complete_message = str(complete_error)
+    else:
+        complete_message = "complete seven-retailer state is not valid for a new preflight"
+
+    counts = database_counts(conn)
+    if not any(int(value) for value in counts.values()):
+        return {"kind": "empty", "verification": {"totals": counts}}
+
+    raise RuntimeError(
+        "S24 database is neither empty nor an exact reviewed six-retailer baseline"
+        + (", nor a complete seven-retailer state for an idempotent apply" if allow_complete else "")
+        + f"; six-retailer check: {baseline_message}; seven-retailer check: {complete_message}"
+    )
+
+
 def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_out: Path) -> dict[str, Any]:
     database = database.resolve()
     source_dir = source_dir.resolve()
@@ -608,9 +662,15 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
     backup_conn = _connect_readonly(backup_path)
     try:
         backup_state = _database_state(backup_conn)
+        backup_s24_state = _classify_s24_state(
+            backup_conn, source_specs, profiles, allow_complete=False
+        )
     finally:
         backup_conn.close()
     before_state_expected = preflight["database_state_before"]
+    expected_initial_s24_state = preflight.get("initial_s24_state", "empty")
+    if backup_s24_state["kind"] != expected_initial_s24_state:
+        raise RuntimeError("Backup S24 state does not match the state recorded by preflight")
     for key in ("legacy_fingerprint_sha256", "s24_schema_version", "s24_data_counts", "user_version"):
         if backup_state[key] != before_state_expected[key]:
             raise RuntimeError(f"Backup no longer matches preflight logical state: {key}")
@@ -644,11 +704,19 @@ def run_apply(database: Path, source_dir: Path, preflight_report: Path, report_o
             if state_at_lock[key] != before_state_expected[key]:
                 raise RuntimeError(f"Working DB changed after preflight: {key}")
 
-        # The only allowed pre-existing S24 state is either completely empty or a
-        # fully committed copy of exactly the configured source snapshots (idempotent rerun).
-        counts_at_lock = state_at_lock["s24_data_counts"]
-        is_empty = not any(counts_at_lock.values())
-        print(f"S24 data tables initially empty: {is_empty}")
+        current_s24_state = _classify_s24_state(
+            conn, source_specs, profiles, allow_complete=True
+        )
+        if current_s24_state["kind"] not in {
+            expected_initial_s24_state,
+            "complete_seven_retailers",
+        }:
+            raise RuntimeError(
+                "Working S24 state changed after preflight: "
+                f"expected {expected_initial_s24_state} or a complete idempotent result; "
+                f"found {current_s24_state['kind']}"
+            )
+        print(f"S24 state at transaction lock: {current_s24_state['kind']}")
 
         for i, spec in enumerate(source_specs, 1):
             profile = profile_by_slug[spec["slug"]]
