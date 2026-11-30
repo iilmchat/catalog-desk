@@ -374,9 +374,12 @@ class ProductionApplyFlowTests(unittest.TestCase):
 
             # A second apply with the same preflight/source snapshot must be a no-op.
             noop_report_path = root / "repeat_report.json"
+            from types import SimpleNamespace
             with patch.object(production, "load_source_modules", return_value=source_specs), \
                  patch.object(production, "validate_sources", return_value=source_profiles), \
-                 patch.object(production, "EXPECTED_SOURCE_OUTCOMES", expected_outcomes):
+                 patch.object(production, "EXPECTED_SOURCE_OUTCOMES", expected_outcomes), \
+                 patch.object(production.shutil, "disk_usage",
+                              return_value=SimpleNamespace(free=8 * 1024**3)):
                 noop_report = production.run_apply(db_path, source_dir, preflight_path, noop_report_path)
             self.assertTrue(noop_report["production_import_committed"])
             self.assertFalse(noop_report["production_database_modified"])
