@@ -31,6 +31,16 @@ MAGNIT_RETAILER_KEY = "magnit"
 MAGNIT_SOURCE_FILE = "magnit_products.json"
 REQUIRED_LEGACY_OBJECTS = 24
 EXPECTED_MAGNIT_OUTCOME = common_import.EXPECTED_SOURCE_OUTCOMES[MAGNIT_RETAILER_KEY]
+EXPECTED_TOTAL_SEVEN_SOURCE_COUNTS = {
+    "retailer_catalog_imports": 7,
+    "retailer_catalog_products": 174000,
+    "retailer_product_observations": 180884,
+    "retailer_product_identity_candidates": 6593,
+    "retailer_identity_resolution_events": 0,
+    "retailer_product_price_observations": 809935,
+    "retailer_product_category_observations": 324760,
+    "retailer_product_asset_observations": 180884,
+}
 BASELINE_SLUGS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "pyaterochka")
 
 
@@ -469,16 +479,7 @@ def _verify_magnit_stored(
 
 def _verify_total_seven_source_counts(conn: sqlite3.Connection) -> dict[str, int]:
     counts = database_counts(conn)
-    expected = {
-        "retailer_catalog_imports": 7,
-        "retailer_catalog_products": 174000,
-        "retailer_product_observations": 180884,
-        "retailer_product_identity_candidates": 6593,
-        "retailer_identity_resolution_events": 0,
-        "retailer_product_price_observations": 809935,
-        "retailer_product_category_observations": 324760,
-        "retailer_product_asset_observations": 180884,
-    }
+    expected = EXPECTED_TOTAL_SEVEN_SOURCE_COUNTS
     for key, value in expected.items():
         if int(counts[key]) != value:
             raise RuntimeError(f"Post-Magnit total mismatch for {key}: actual={counts[key]}, expected={value}")
