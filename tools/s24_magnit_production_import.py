@@ -647,7 +647,7 @@ def run_apply(
 
     backup_conn = common_import._connect_readonly(backup_path)
     try:
-        _assert_db_profile(backup_conn)
+        backup_state = _assert_db_profile(backup_conn)
         backup_baseline = _verify_six_retailer_baseline(backup_conn)
         if any(_magnit_row_counts(backup_conn).values()):
             raise RuntimeError("Pre-import backup unexpectedly contains Magnit rows")
@@ -655,6 +655,11 @@ def run_apply(
         backup_conn.close()
 
     before_state = preflight["database_state_before"]
+    for key in ("legacy_fingerprint_sha256", "s24_schema_version", "s24_data_counts", "user_version"):
+        if backup_state[key] != before_state[key]:
+            raise RuntimeError(f"Preflight backup differs from its recorded database state: {key}")
+    if backup_baseline["totals"] != preflight["existing_six_retailer_baseline"]["totals"]:
+        raise RuntimeError("Preflight backup differs from its recorded six-retailer baseline")
     before_files = preflight["database_files_before"]
     if common_import.db_file_state(database) != before_files:
         # A fully completed previous execution is an allowed idempotent retry.
