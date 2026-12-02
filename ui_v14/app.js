@@ -473,7 +473,7 @@ function renderS24AssetDetails(assets){
  if(!assets?.length)return '<div class="empty-inline">В этом наблюдении нет записей об активах.</div>';
  return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ПОЛЕ ИСТОЧНИКА</th><th>URL</th><th>КЛАССИФИКАЦИЯ</th><th>МЕТОД</th><th>ПРОВЕРКА</th></tr></thead><tbody>'+
   assets.map(a=>{
-   const href=safeUrl(a.asset_url);
+   const href=a.asset_url?safeUrl(a.asset_url):'';
    const url=href?'<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(a.asset_url)+'</a>':esc(s24DisplayValue(a.asset_url));
    return '<tr><td><code>'+esc(a.source_field)+'</code></td><td class="s24-url-cell">'+url+'</td><td>'+esc(a.url_classification)+'</td><td>'+esc(a.classification_method)+'</td><td>'+esc(a.verification_status)+'</td></tr>';
   }).join('')+
@@ -535,7 +535,7 @@ function renderS24ProductDetail(data){
  const retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key||'—';
  const title=latest.product_name||'Товар без названия';
  const brand=latest.brand||'Не указано в источнике';
- const productUrl=safeUrl(latest.product_url),imageUrl=safeUrl(latest.image_url);
+ const productUrl=latest.product_url?safeUrl(latest.product_url):'',imageUrl=latest.image_url?safeUrl(latest.image_url):'';
  $('#s24-catalog-detail-title').textContent=title+' · '+retailer;
  const overview=[
   ['Сеть',retailer],
