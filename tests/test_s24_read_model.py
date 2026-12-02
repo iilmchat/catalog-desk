@@ -58,14 +58,21 @@ class S24ReadModelTests(unittest.TestCase):
                     import_id,source_record_index,retailer_key,source_retailer_label,
                     catalog_product_id,identity_status,source_external_product_id,
                     source_external_id_raw_json,source_external_id_type,
-                    source_external_id_field,product_name,brand,product_url,image_url,
-                    category_slug,raw_record_json,created_at_utc
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    source_external_id_field,product_name,brand,product_url,image_url,uom,
+                    category_slug,category_id,scraped_at_raw,scraped_at_utc,scraped_at_status,
+                    raw_record_json,created_at_utc
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (1, 0, "dixy", "dixy", product_id, "resolved", "2000538475",
                  '"2000538475"', "string", "product_id", "Зефир", "Dolchemania",
-                 "https://dixy.ru/product/example/", "https://cdn.example/image.jpg",
-                 "sweets", json.dumps({"product_id": "2000538475", "name": "Зефир"}, ensure_ascii=False),
+                 "https://dixy.ru/product/example/", "https://cdn.example/image.jpg", "шт",
+                 "sweets", "cat-17", "2026-11-27T00:00:00Z",
+                 "2026-11-27T00:00:00+00:00", "valid",
+                 json.dumps({
+                     "product_id": "2000538475", "name": "Зефир",
+                     "brand": "Dolchemania", "uom": "шт",
+                     "features": {"flavor": "ваниль", "weight_g": 250},
+                 }, ensure_ascii=False),
                  "2026-11-27T00:00:00+00:00"),
             )
             conn.execute(
@@ -219,10 +226,29 @@ class S24ReadModelTests(unittest.TestCase):
         detail = get_confirmed_product(self.db, product_id)
         self.assertTrue(detail["available"])
         self.assertEqual(detail["product"]["external_product_id"], "2000538475")
+        self.assertEqual(detail["product"]["first_external_id_type"], "string")
         self.assertEqual(detail["observations_total"], 1)
         self.assertEqual(len(detail["observations"]), 1)
-        self.assertEqual(detail["observations"][0]["raw_record"]["name"], "Зефир")
-        self.assertEqual(detail["observations"][0]["assets"][0]["verification_status"], "unverified")
+
+        observation = detail["observations"][0]
+        self.assertEqual(observation["product_name"], "Зефир")
+        self.assertEqual(observation["brand"], "Dolchemania")
+        self.assertEqual(observation["uom"], "шт")
+        self.assertEqual(observation["category_slug"], "sweets")
+        self.assertEqual(observation["category_id"], "cat-17")
+        self.assertEqual(observation["source_external_id_field"], "product_id")
+        self.assertEqual(observation["source_external_id_type"], "string")
+        self.assertEqual(observation["scraped_at_status"], "valid")
+        self.assertEqual(observation["source_file_name"], "dixy_products.json")
+        self.assertEqual(observation["source_sha256"], "a" * 64)
+        self.assertEqual(observation["import_status"], "committed")
+        self.assertEqual(observation["source_record_count"], 2)
+        self.assertEqual(observation["price_fields"][0]["parsed_decimal_text"], "139.9")
+        self.assertEqual(observation["price_fields"][0]["currency_status"], "not_declared")
+        self.assertEqual(observation["categories"][0]["label_text"], "Кондитерские изделия")
+        self.assertEqual(observation["assets"][0]["asset_url"], "https://cdn.example/image.jpg")
+        self.assertEqual(observation["assets"][0]["verification_status"], "unverified")
+        self.assertEqual(observation["raw_record"]["features"]["flavor"], "ваниль")
 
     def test_manual_comparison_keeps_cross_retailer_identity_unconfirmed(self):
         conn = sqlite3.connect(self.db)
