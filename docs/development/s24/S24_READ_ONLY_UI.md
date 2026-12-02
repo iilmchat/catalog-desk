@@ -15,7 +15,8 @@ The working S24 database accepted on 2026-12-02 contains seven committed imports
 - S24 comparison is a caller-selected view only; it never confirms that products from different retailers are the same item.
 - The HTTP routes are GET-only:
   - `GET /api/s24/summary`
-  - `GET /api/s24/catalog?retailer=all&q=&category=&sort=recent&page=1&page_size=50`
+  - `GET /api/s24/catalog/facets?retailer=all&limit=250` — ограниченные списки брендов и категорий с количеством товаров из последних подтверждённых наблюдений.
+  - `GET /api/s24/catalog?retailer=all&q=&category=&brand=&sort=recent&page=1&page_size=50` — точный фильтр бренда; сортировка также поддерживает `observations`.
   - `GET /api/s24/catalog/{catalog_product_id}`
   - `GET /api/s24/compare?ids={id1},{id2}` — 2–6 confirmed product IDs
   - `GET /api/s24/products?retailer=all&identity_status=all&candidate_status=all&q=&page=1&page_size=25`
@@ -26,7 +27,7 @@ The working S24 database accepted on 2026-12-02 contains seven committed imports
 ## UI sections
 
 1. **S24 summary:** seven retailer rows; confirmed products, observations, identity states, price/category/asset counts and candidate totals.
-2. **Confirmed-product catalogue:** one row per retailer-scoped confirmed identity; filters by retailer, text and category; sorting by recent/name/brand/ID; pagination.
+2. **Confirmed-product catalogue:** one row per retailer-scoped confirmed identity; retailer options come from S24 summary; category/brand options come from bounded live facets for the selected retailer; search, exact brand filter, category filter, sorting by recent/name/brand/ID/observation count and page size 25/50/100.
 3. **Product detail:** product identity plus recent observation history, raw records, named source price fields and provenance.
 4. **Manual comparison:** side-by-side view for 2–6 manually selected products. The response explicitly reports `cross_retailer_identity_confirmed=false`.
 5. **Observation browser:** retailer, identity-status and candidate-status filters, text search and pagination. Pending observations remain separate from confirmed products.
