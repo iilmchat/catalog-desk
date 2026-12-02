@@ -9,9 +9,11 @@
 - Source mapping for the reviewed Magnit snapshot and a dated local API/UI acceptance report for the seven-source workspace.
 - S23 DOM/payload regression harness: LinkeDOM (PR #9) and real Chromium smoke on captured pages (PR #10).
 - Field-level extraction provenance in `_catalog_meta` for captured fields, including source URL, capture time and extraction method (PR #11).
+- Refresh-token regression tests for repeatable read-only claims, TTL expiry, concurrent record guards and token consumption after successful writes (PR #11).
 
 ### Fixed
 - Loopback API request validation now checks peer, Host and Origin and rejects unbounded/invalid POST bodies; valid POST bodies must be bounded UTF-8 JSON objects with `application/json` (PR #11).
+- Provenance imports now retain `collection_mode`, `source_url` and `captured_at` from the source snapshot for both single refresh and regular detail import (PR #11).
 
 ### Changed
 - S24 source set is now seven retailers: Auchan, Globus, Dixy, Chizhik, Perekrestok, Pyaterochka and Magnit.
@@ -30,6 +32,8 @@
 ### Remaining
 - CD-024/CD-025 remain open for additional real/captured Perekrestok description/composition states and field-level live validation.
 - S24.6 follow-ups: confirm Magnit store context, integrate Dixy detail stream, review the 7,134-row Pyaterochka snapshot, then plan Verny and Tvoydom adapters. See [TODO.md](TODO.md).
+
+Все значимые изменения проекта фиксируются в этом файле. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 
 ## [17.0.0] — 2026-11-26
 
