@@ -7,6 +7,11 @@
 - Read-only GET routes for confirmed catalogue, product detail and manual comparison; candidate-status filtering in the observation browser.
 - Magnit schema v2 integration and a separate guarded Magnit-only production import workflow over the verified six-retailer baseline (PR #13–#15).
 - Source mapping for the reviewed Magnit snapshot and a dated local API/UI acceptance report for the seven-source workspace.
+- S23 DOM/payload regression harness: LinkeDOM (PR #9) and real Chromium smoke on captured pages (PR #10).
+- Field-level extraction provenance in `_catalog_meta` for captured fields, including source URL, capture time and extraction method (PR #11).
+
+### Fixed
+- Loopback API request validation now checks peer, Host and Origin and rejects unbounded/invalid POST bodies; valid POST bodies must be bounded UTF-8 JSON objects with `application/json` (PR #11).
 
 ### Changed
 - S24 source set is now seven retailers: Auchan, Globus, Dixy, Chizhik, Perekrestok, Pyaterochka and Magnit.
