@@ -1,34 +1,52 @@
-# TODO — Catalog Desk V17 и дальнейшее развитие
+# TODO — Catalog Desk V17, S23 и S24
 
-**Историческая база миграции:** V14.0 (одна сеть, `SAP 35XY`).
-**Текущая база:** V17 и S23 объединены в `main` (PR #8 и PR #11). **Текущая ветка:** S24.5 — six-retailer import/storage + отдельный read-only UI; PR готовится к CI и приёмке.
-**Источник проблем:** [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
-**Разбивка по спринтам:** [docs/TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
+**Актуальность:** 2026-12-02  
+**Основная ветка:** `main` · последний проверенный merge PR #16: `3c1c3ba905fcd86b284ddec1c50c00ad96e7f208`.  
+**Текущая архитектура:** legacy-модель `chain + SAP + PLU` для Пятёрочки/Перекрёстка; отдельная S24-модель `retailer_key + external_product_id` для семи каталогов.  
+**Единые реестры:** [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · [TODO_KI.md](docs/TODO_KI.md) · [TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
 
-> Правило: каждый шаг — отдельный коммит, тесты зелёные, CHANGELOG обновлён
-> в том же коммите. Перед миграцией БД — копия файла базы.
+> Правило разработки: отдельная ветка/PR, тесты зелёные, CHANGELOG и документация в том же изменении. Перед любой миграцией/записью production SQLite — отдельное обоснование, проверенный backup и явное разрешение.
 
-## S24.5 — multi-retailer catalog observations (feature branch)
+## Текущее положение
 
-- [x] Разработана S24 schema v1 и storage adapter с раздельными identity, observations, ценовыми полями, категориями и asset observations.
-- [x] Добавлены шесть адаптеров и guarded production runner; 100 package tests пройдены до переноса.
-- [x] Пакет перенесён в feature branch `feat/s24-5-readonly-catalog-ui`, commit `508a447`; после переноса пользователь подтвердил 108 локальных Python-тестов.
-- [x] Production import шести зафиксированных source snapshots подтверждён отдельным отчётом; повторный импорт — no-op.
-- [x] Добавлен read-only query model с SQLite `mode=ro` и `query_only=ON`.
-- [x] Добавлены GET API routes и UI workspace «S24 · Каталоги», независимый от legacy switch.
-- [x] GitHub Actions CI (#183) зелёный; локальный smoke на disposable DB подтвердил все 4 S24 GET API, static assets HTTP 200, POST guard 404 и неизменность production DB/WAL. Отчёт: [S24_5_UI_SMOKE_20261127.md](docs/development/s24/S24_5_UI_SMOKE_20261127.md).
-- [ ] Ручная визуальная приёмка нового S24 workspace в графическом браузере: навигация, таблицы, фильтры, пагинация, observation detail.
-- [ ] Сверить итоговую документацию/CHANGELOG с CI и ручным smoke.
+- V17/S23 foundation объединены в `main` (PR #8–#11); CD-027 закрыта.
+- S24.5 — базовая multi-retailer модель, storage и шесть исходных snapshots — завершена (PR #12).
+- S24.6 — схема v2, отдельный Magnit production import и поддержка семи сетей — реализованы (PR #13–#15).
+- PR #16 добавил рабочий read-only каталог подтверждённых товаров, карточку с историей и ручное сравнение. Локальная приёмка с рабочей SQLite завершена 2026-12-02; отчёт: [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](docs/development/s24/S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
+- На проверенной локальной базе: 7 committed imports, 174 000 confirmed products, 180 884 observations. Это состояние конкретной рабочей базы на дату приёмки, не статическая гарантия для каждой установки.
 
-**Границы снимков:** S24.5 покрывает шесть зафиксированных каталогов. Magnit, Verny и Tvoydom не импортированы. Новый Pyaterochka source (7 134 rows) отличается от импортированного baseline (5 643 rows) и требует отдельного review. `dixy_details.json` — отдельный detail stream, не седьмой каталог.
+## S24.5 — multi-retailer catalog observations
 
-## S24.6 — расширение набора источников
+**Статус: завершено.** PR #12 добавил schema/storage foundation, шесть reviewed source adapters, guarded import, read-only query model, observation browser и import journal. Шестисеточный baseline отчёта 2026-11-27 сохранён отдельно в [S24_5_UI_SMOKE_20261127.md](docs/development/s24/S24_5_UI_SMOKE_20261127.md).
 
-- [ ] Магнит: подтвердить область store context для `store_code=992301`, отдельно описать price/category/media semantics.
-- [ ] Верный: сохранять UUID `product_id` отдельно от уникального `item_code`.
-- [ ] Твой Дом: использовать подтверждённый соответствием URL `code` как external identity; `product_id` сохранять как отдельное исходное поле.
-- [ ] `dixy_details.json`: detail enrichment stream; join по совпадающему product ID (700/700 IDs есть в каталоге; rich fields присутствуют в 134/134 ID), не второй catalog source.
-- [ ] Перед добавлением сетей — coordinated schema/adapter/profile/import/API/UI/test plan. Не расширять legacy `catalog_config.py`.
+## S24.6 — семь сетей и каталог подтверждённых товаров
+
+**Статус: реализовано для семи источников; дальнейшее расширение источников остаётся открытым.**
+
+- [x] Schema v2 и поддержка Magnit в S24 storage/read model (PR #13).
+- [x] Безопасный incremental Magnit preflight/backup/apply поверх проверенного six-retailer baseline (PR #14–#15).
+- [x] Magnit snapshot: 21 126 записей; 21 126 уникальных string product IDs; 42 252 price observations; 21 126 asset observations; 0 category-path observations.
+- [x] S24 UI: сводка семи сетей, импортный журнал, observation browser/detail, confirmed-product catalog, фильтры, пагинация, карточка с историей и ручное сравнение 2–6 товаров (PR #12 и #16).
+- [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
+- [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
+- [ ] Магнит: дополнить подтверждённое описание источника географическим/магазинным контекстом `store_code=992301`. До этого нельзя считать snapshot репрезентативным для всей сети. Исходные price/category/media semantics описаны в [MAGNIT_SOURCE_MAPPING.md](docs/development/s24/source/MAGNIT_SOURCE_MAPPING.md).
+- [ ] Dixy details: подключить `dixy_details.json` как detail-enrichment stream с безопасным join по совпадающему product ID; не импортировать как восьмой каталог. Ранее проверенный профиль: 700/700 ID присутствуют в каталоге; rich fields доступны для 134/134 совпавших ID.
+- [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
+- [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
+- [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
+- [ ] Для каждого нового source — согласовать profile, mapping, adapter, idempotency, import gates, API/UI и tests. Не расширять legacy `catalog_config.py`.
+
+## Следующий технический приоритет
+
+1. **CD-024 (P1):** получить подтверждённые DOM-снимки Перекрёстка с видимым/свёрнутым составом и описанием; проверить extraction boundaries и сохранить обезличенные fixtures.
+2. **CD-025 (P1):** расширить live/captured regression beyond текущих fixtures; отделять то, что подтверждено LinkeDOM/Chromium на captured pages, от полевой проверки реального сайта.
+3. После этих задач — отдельно спроектировать retry queue, freshness/quality view и observability. Не начинать новую ценовую аналитику до решения приоритета.
+
+## Дальнейшие продуктовые направления
+
+Подробные идеи P1–P7 сохранены ниже в этом документе как roadmap, а не как обещание уже реализованных функций.
+
+---
 
 ## V17 — модель качества смешанного каталога (в `main`, PR #8 merged 2026-11-26)
 
@@ -141,17 +159,11 @@
 - [◐] CD-024: извлечение ограничено `product-screen`, характеристики берутся из DOM-строк, рекомендации исключены. Фикстура PLU 4406119 не содержит состава и фактического описания; фикстура PLU 4414429 подтверждает извлечение материалов non-food, но не закрывает описание. Нужна страница Перекрёстка, где описание/состав действительно присутствуют или свёрнуты.
 - [◐] CD-025: фикстуры обеих сетей, Python DOM-структурные тесты и Node.js helper-тесты уже есть в CI. В PR #9 добавлен LinkeDOM DOM-runtime harness: обе версии userscript формируют payload на HTML DOM-дереве без сети/API; CI зелёный. Это не полноценный браузерный движок: layout/innerText представлены тестовыми shim-функциями.
 
-## Ближайший этап — S23
+## S23 — текущее состояние
 
-**Рекомендуемый спринт S23 — надёжность сбора и качество данных.** Стабилизируем извлечение и тестирование до новых аналитических экранов.
+Базовая реализация S23 находится в `main`: PR #9 (LinkeDOM DOM/payload harness), PR #10 (Chromium smoke на captured pages), PR #11 (field-level provenance и loopback API hardening). CD-027 закрыта после merge PR #11 и CI.
 
-1. CD-024/CD-025: DOM fixtures, явные селекторы секций, исключение отзывов/рекомендаций, тесты пустых и частичных полей.
-2. Quality contract: различать `not_present`, `not_visible`, `not_parsed`, `parse_error`; хранить источник и время наблюдения для каждого поля.
-3. Retry queue с лимитом попыток, backoff, причиной и ручным подтверждением; без бесконечных повторов.
-4. Идемпотентность и наблюдаемость: correlation/request ID, структурированные ошибки, метрики успешности по сети и версии userscript.
-5. Локальная безопасность: CSRF/origin policy для state-changing endpoints, строгая валидация payload/размера, модель угроз для loopback API.
-
-S23 выполняется в PR #9 (`chore/s23-dom-harness`); CI для текущего head прошёл, изменения не считаются частью `main` до merge.
+Остаются CD-024 и CD-025: нужны дополнительные подтверждённые live/captured страницы Перекрёстка, где состав и описание действительно присутствуют или свёрнуты, и проверка точности извлечения на этих состояниях. Retry queue с backoff/лимитами, correlation ID и метрики сбора не реализованы этими PR и должны проектироваться отдельно.
 
 ## Дальнейшие продуктовые направления
 
