@@ -460,7 +460,7 @@ def list_catalog_facets(
     retailer_key: str = "all",
     limit: int = 250,
 ) -> dict[str, Any]:
-    """Return bounded brand/category facet options for the latest confirmed catalog."""
+    """Return bounded brand/category facets from each product's latest confirmed observation."""
     retailer_key = str(retailer_key or "all").strip().lower()
     if retailer_key not in {"all", *RETAILERS}:
         raise ValueError("Unknown retailer_key")
@@ -468,26 +468,6 @@ def list_catalog_facets(
         limit = min(500, max(1, int(limit)))
     except (TypeError, ValueError):
         raise ValueError("limit must be an integer") from None
-
-    latest_from = """
-        FROM retailer_catalog_products p
-        JOIN retailer_product_observations o
-          ON o.observation_id=(
-              SELECT o2.observation_id
-              FROM retailer_product_observations o2
-              WHERE o2.catalog_product_id=p.catalog_product_id
-                AND o2.identity_status='resolved'
-              ORDER BY COALESCE(o2.scraped_at_utc,o2.created_at_utc) DESC,
-                       o2.observation_id DESC
-              LIMIT 1
-          )
-    """
-    where = []
-    args: list[Any] = []
-    if retailer_key != "all":
-        where.append("p.retailer_key=?")
-        args.append(retailer_key)
-    clause = " WHERE " + " AND ".join(where) if where else ""
 
     with closing(open_readonly(database)) as conn:
         available, reason = _schema_state(conn)
@@ -497,74 +477,82 @@ def list_catalog_facets(
                 "brands": [], "categories": [],
             }
 
-        brand_rows = conn.execute(
+        rows = conn.execute(
             """
-            SELECT TRIM(o.brand) AS value, COUNT(*) AS product_count
-            """ + latest_from + clause + ((" AND " if clause else " WHERE ")
-                + "o.brand IS NOT NULL AND TRIM(o.brand)<>''") + """
-            GROUP BY TRIM(o.brand) COLLATE NOCASE
-            ORDER BY product_count DESC, value COLLATE NOCASE ASC
-            LIMIT ?
+            WITH latest_ranked AS (
+                SELECT o.catalog_product_id, o.observation_id, o.brand, o.category_slug,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY o.catalog_product_id
+                           ORDER BY COALESCE(o.scraped_at_utc,o.created_at_utc) DESC,
+                                    o.observation_id DESC
+                       ) AS row_num
+                FROM retailer_product_observations o
+                WHERE o.identity_status='resolved'
+            ),
+            latest_products AS (
+                SELECT p.catalog_product_id, p.retailer_key,
+                       latest.observation_id, latest.brand, latest.category_slug
+                FROM retailer_catalog_products p
+                JOIN latest_ranked latest
+                  ON latest.catalog_product_id=p.catalog_product_id
+                 AND latest.row_num=1
+                WHERE (?='all' OR p.retailer_key=?)
+            ),
+            facet_values AS (
+                SELECT 'brand' AS facet_type, TRIM(lp.brand) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                WHERE lp.brand IS NOT NULL AND TRIM(lp.brand)<>''
+                UNION
+                SELECT 'category' AS facet_type, TRIM(c.label_text) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                JOIN retailer_product_category_observations c
+                  ON c.observation_id=lp.observation_id
+                WHERE c.label_text IS NOT NULL AND TRIM(c.label_text)<>''
+                UNION
+                SELECT 'category' AS facet_type, TRIM(lp.category_slug) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                WHERE lp.category_slug IS NOT NULL AND TRIM(lp.category_slug)<>''
+            ),
+            facet_counts AS (
+                SELECT facet_type, value,
+                       COUNT(DISTINCT catalog_product_id) AS product_count
+                FROM facet_values
+                GROUP BY facet_type, value COLLATE NOCASE
+            ),
+            ranked_facets AS (
+                SELECT facet_type, value, product_count,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY facet_type
+                           ORDER BY product_count DESC, value COLLATE NOCASE ASC
+                       ) AS facet_rank
+                FROM facet_counts
+            )
+            SELECT facet_type, value, product_count, facet_rank
+            FROM ranked_facets
+            WHERE facet_rank<=?
+            ORDER BY facet_type, facet_rank
             """,
-            tuple(args) + (limit,),
+            (retailer_key, retailer_key, limit),
         ).fetchall()
-
-        category_rows = conn.execute(
-            """
-            SELECT TRIM(c.label_text) AS value,
-                   COUNT(DISTINCT p.catalog_product_id) AS product_count
-            """ + latest_from + """
-            JOIN retailer_product_category_observations c
-              ON c.observation_id=o.observation_id
-            """ + clause + ((" AND " if clause else " WHERE ")
-                + "c.label_text IS NOT NULL AND TRIM(c.label_text)<>''") + """
-            GROUP BY TRIM(c.label_text) COLLATE NOCASE
-            ORDER BY product_count DESC, value COLLATE NOCASE ASC
-            LIMIT ?
-            """,
-            tuple(args) + (limit,),
-        ).fetchall()
-
-        slug_rows = conn.execute(
-            """
-            SELECT TRIM(o.category_slug) AS value, COUNT(*) AS product_count
-            """ + latest_from + clause + ((" AND " if clause else " WHERE ")
-                + "o.category_slug IS NOT NULL AND TRIM(o.category_slug)<>''") + """
-            GROUP BY TRIM(o.category_slug) COLLATE NOCASE
-            ORDER BY product_count DESC, value COLLATE NOCASE ASC
-            LIMIT ?
-            """,
-            tuple(args) + (limit,),
-        ).fetchall()
-
-        category_counts: dict[str, int] = {}
-        for row in category_rows:
-            value = str(row["value"])
-            category_counts[value] = max(category_counts.get(value, 0), int(row["product_count"]))
-        for row in slug_rows:
-            value = str(row["value"])
-            category_counts[value] = max(category_counts.get(value, 0), int(row["product_count"]))
 
         brands = [
             {"value": str(row["value"]), "product_count": int(row["product_count"])}
-            for row in brand_rows
+            for row in rows if row["facet_type"] == "brand"
         ]
         categories = [
-            {"value": value, "product_count": count}
-            for value, count in sorted(
-                category_counts.items(), key=lambda item: (-item[1], item[0].casefold())
-            )[:limit]
+            {"value": str(row["value"]), "product_count": int(row["product_count"])}
+            for row in rows if row["facet_type"] == "category"
         ]
         return {
             "available": True,
             "retailer_key": retailer_key,
             "brands": brands,
             "categories": categories,
-            "brands_truncated": len(brand_rows) == limit,
-            "categories_truncated": (
-                len(category_rows) == limit or len(slug_rows) == limit
-                or len(category_counts) > limit
-            ),
+            "brands_truncated": len(brands) == limit,
+            "categories_truncated": len(categories) == limit,
         }
 
 
