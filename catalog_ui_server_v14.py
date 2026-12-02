@@ -48,6 +48,7 @@ from s24.read_model_v1 import (
     get_observation as s24_observation,
     list_imports as s24_imports,
     list_confirmed_products as s24_catalog,
+    list_catalog_facets as s24_catalog_facets,
     get_confirmed_product as s24_catalog_product,
     compare_confirmed_products as s24_compare_products,
 )
@@ -2753,12 +2754,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/stores": return self._json(200, stores_data())
 
             if path == "/api/s24/summary": return self._json(200, s24_summary(DB_PATH))
+            if path == "/api/s24/catalog/facets":
+                return self._json(200, s24_catalog_facets(
+                    DB_PATH,
+                    retailer_key=(params.get("retailer") or ["all"])[0],
+                    limit=(params.get("limit") or ["250"])[0],
+                ))
             if path == "/api/s24/catalog":
                 return self._json(200, s24_catalog(
                     DB_PATH,
                     retailer_key=(params.get("retailer") or ["all"])[0],
                     query=(params.get("q") or [""])[0],
                     category=(params.get("category") or [""])[0],
+                    brand=(params.get("brand") or [""])[0],
                     sort_by=(params.get("sort") or ["recent"])[0],
                     page=(params.get("page") or ["1"])[0],
                     page_size=(params.get("page_size") or ["50"])[0],

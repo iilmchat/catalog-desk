@@ -159,14 +159,15 @@
           <p class="panel-subtitle">Одна строка — один подтверждённый ID внутри сети. Исходные ценовые поля показаны без предположений о валюте и семантике.</p></div>
           <span class="status-chip done">ТОЛЬКО ЧТЕНИЕ</span></div>
         <div class="toolbar s24-toolbar s24-catalog-toolbar">
-          <label>Магазин<select id="s24-catalog-retailer">
-            <option value="all">Все сети</option><option value="auchan">Ашан</option><option value="globus">Глобус</option><option value="dixy">Дикси</option><option value="chizhik">Чижик</option><option value="perekrestok">Перекрёсток</option><option value="5ka">Пятёрочка</option><option value="magnit">Магнит</option>
-          </select></label>
-          <label class="s24-search">Поиск<input id="s24-catalog-query" type="search" placeholder="Название, бренд, ID, категория…"></label>
-          <label>Категория<input id="s24-catalog-category" type="search" placeholder="Категория или slug"></label>
-          <label>Сортировка<select id="s24-catalog-sort"><option value="recent">Сначала новые наблюдения</option><option value="name">По названию</option><option value="brand">По бренду</option><option value="id">По внешнему ID</option></select></label>
-          <button class="primary-button" id="s24-catalog-search">Найти</button>
+          <label>Магазин<select id="s24-catalog-retailer"><option value="all">Все сети</option></select></label>
+          <label class="s24-search">Быстрый поиск<input id="s24-catalog-query" type="search" placeholder="Название, бренд, внешний ID…"></label>
+          <label>Категория<select id="s24-catalog-category"><option value="">Все категории</option></select></label>
+          <label>Бренд<select id="s24-catalog-brand"><option value="">Все бренды</option></select></label>
+          <label>Сортировка<select id="s24-catalog-sort"><option value="recent">Сначала новые наблюдения</option><option value="name">По названию</option><option value="brand">По бренду</option><option value="id">По внешнему ID</option><option value="observations">По числу наблюдений</option></select></label>
+          <label class="s24-page-size">На странице<select id="s24-catalog-page-size"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
+          <div class="s24-filter-actions"><button class="primary-button" id="s24-catalog-search">Применить</button><button class="outline-button" id="s24-catalog-reset">Сбросить</button></div>
         </div>
+        <div class="s24-facets-hint" id="s24-facets-hint">Фильтры будут построены по фактически загруженным товарам.</div>
         <div class="s24-catalog-actions">
           <span id="s24-catalog-count" class="subtle-count">—</span>
           <span id="s24-selected-count" class="s24-selection-hint">Выберите 2–6 товаров для сравнения</span>

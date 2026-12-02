@@ -454,12 +454,115 @@ def list_imports(database: str | Path, *, limit: int = 50) -> dict[str, Any]:
 
 
 
+def list_catalog_facets(
+    database: str | Path,
+    *,
+    retailer_key: str = "all",
+    limit: int = 250,
+) -> dict[str, Any]:
+    """Return bounded brand/category facets from each product's latest confirmed observation."""
+    retailer_key = str(retailer_key or "all").strip().lower()
+    if retailer_key not in {"all", *RETAILERS}:
+        raise ValueError("Unknown retailer_key")
+    try:
+        limit = min(500, max(1, int(limit)))
+    except (TypeError, ValueError):
+        raise ValueError("limit must be an integer") from None
+
+    with closing(open_readonly(database)) as conn:
+        available, reason = _schema_state(conn)
+        if not available:
+            return {
+                "available": False, "reason": reason, "retailer_key": retailer_key,
+                "brands": [], "categories": [],
+            }
+
+        rows = conn.execute(
+            """
+            WITH latest_ranked AS (
+                SELECT o.catalog_product_id, o.observation_id, o.brand, o.category_slug,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY o.catalog_product_id
+                           ORDER BY COALESCE(o.scraped_at_utc,o.created_at_utc) DESC,
+                                    o.observation_id DESC
+                       ) AS row_num
+                FROM retailer_product_observations o
+                WHERE o.identity_status='resolved'
+            ),
+            latest_products AS (
+                SELECT p.catalog_product_id, p.retailer_key,
+                       latest.observation_id, latest.brand, latest.category_slug
+                FROM retailer_catalog_products p
+                JOIN latest_ranked latest
+                  ON latest.catalog_product_id=p.catalog_product_id
+                 AND latest.row_num=1
+                WHERE (?='all' OR p.retailer_key=?)
+            ),
+            facet_values AS (
+                SELECT 'brand' AS facet_type, TRIM(lp.brand) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                WHERE lp.brand IS NOT NULL AND TRIM(lp.brand)<>''
+                UNION
+                SELECT 'category' AS facet_type, TRIM(c.label_text) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                JOIN retailer_product_category_observations c
+                  ON c.observation_id=lp.observation_id
+                WHERE c.label_text IS NOT NULL AND TRIM(c.label_text)<>''
+                UNION
+                SELECT 'category' AS facet_type, TRIM(lp.category_slug) AS value,
+                       lp.catalog_product_id
+                FROM latest_products lp
+                WHERE lp.category_slug IS NOT NULL AND TRIM(lp.category_slug)<>''
+            ),
+            facet_counts AS (
+                SELECT facet_type, value,
+                       COUNT(DISTINCT catalog_product_id) AS product_count
+                FROM facet_values
+                GROUP BY facet_type, value COLLATE NOCASE
+            ),
+            ranked_facets AS (
+                SELECT facet_type, value, product_count,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY facet_type
+                           ORDER BY product_count DESC, value COLLATE NOCASE ASC
+                       ) AS facet_rank
+                FROM facet_counts
+            )
+            SELECT facet_type, value, product_count, facet_rank
+            FROM ranked_facets
+            WHERE facet_rank<=?
+            ORDER BY facet_type, facet_rank
+            """,
+            (retailer_key, retailer_key, limit),
+        ).fetchall()
+
+        brands = [
+            {"value": str(row["value"]), "product_count": int(row["product_count"])}
+            for row in rows if row["facet_type"] == "brand"
+        ]
+        categories = [
+            {"value": str(row["value"]), "product_count": int(row["product_count"])}
+            for row in rows if row["facet_type"] == "category"
+        ]
+        return {
+            "available": True,
+            "retailer_key": retailer_key,
+            "brands": brands,
+            "categories": categories,
+            "brands_truncated": len(brands) == limit,
+            "categories_truncated": len(categories) == limit,
+        }
+
+
 def list_confirmed_products(
     database: str | Path,
     *,
     retailer_key: str = "all",
     query: str = "",
     category: str = "",
+    brand: str = "",
     sort_by: str = "recent",
     page: int = 1,
     page_size: int = 50,
@@ -472,6 +575,7 @@ def list_confirmed_products(
     retailer_key = str(retailer_key or "all").strip().lower()
     query = str(query or "").strip()[:160]
     category = str(category or "").strip()[:120]
+    brand = str(brand or "").strip()[:120]
     sort_by = str(sort_by or "recent").strip().lower()
     if retailer_key not in {"all", *RETAILERS}:
         raise ValueError("Unknown retailer_key")
@@ -480,6 +584,9 @@ def list_confirmed_products(
         "name": "COALESCE(o.product_name,'') COLLATE NOCASE ASC, p.retailer_key, p.external_product_id",
         "brand": "COALESCE(o.brand,'') COLLATE NOCASE ASC, COALESCE(o.product_name,''), p.external_product_id",
         "id": "p.external_product_id COLLATE NOCASE ASC, p.retailer_key",
+        "observations": "(SELECT COUNT(*) FROM retailer_product_observations oc "
+                       "WHERE oc.catalog_product_id=p.catalog_product_id) DESC, "
+                       "COALESCE(o.product_name,'') COLLATE NOCASE ASC",
     }.get(sort_by)
     if order_by is None:
         raise ValueError("Unknown sort_by")
@@ -511,6 +618,9 @@ def list_confirmed_products(
             "(COALESCE(c.label_text,'') LIKE ? OR c.raw_label_json LIKE ?)))"
         )
         args.extend([like_category] * 3)
+    if brand:
+        where.append("LOWER(TRIM(COALESCE(o.brand,'')))=LOWER(?)")
+        args.append(brand)
     clause = " WHERE " + " AND ".join(where) if where else ""
     latest_from = """
         FROM retailer_catalog_products p
@@ -562,6 +672,7 @@ def list_confirmed_products(
             "pages": (total + page_size - 1) // page_size,
             "sort_by": sort_by,
             "retailer_key": retailer_key,
+            "brand": brand,
         }
 
 

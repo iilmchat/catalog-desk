@@ -308,6 +308,7 @@ async function loadS24(){
     ];
     $('#s24-stat-grid').innerHTML=cards.map((c,i)=>'<div class="stat-card '+(i===0?'stat-primary':'')+'"><div class="stat-label">'+c[1]+'</div><div class="stat-value">'+c[0]+'</div><div class="stat-foot">'+c[2]+'</div></div>').join('');
     const retailers=summary.retailers||[];
+    populateS24RetailerFilters(retailers);
     $('#s24-retailers-body').innerHTML=retailers.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td><code>'+esc(x.retailer_key)+'</code></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>').join('');
     const importItems=imports.items||[];
     $('#s24-import-count').textContent=importItems.length+' записей';
@@ -316,7 +317,8 @@ async function loadS24(){
       return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
     }).join(''):'<tr><td colspan="7" class="empty-cell">Импортов пока нет.</td></tr>';
     renderS24Observations(listing);
-    loadS24Catalog();
+    await loadS24CatalogFacets();
+    await loadS24Catalog();
   }catch(err){
     if(tbody)tbody.innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(err.message||'Ошибка загрузки S24')+'</td></tr>';
     toast(err.message||'Ошибка загрузки S24');
@@ -385,17 +387,48 @@ $('#s24-prev-page')?.addEventListener('click',()=>{if(state.s24Page>1){state.s24
 $('#s24-next-page')?.addEventListener('click',()=>{state.s24Page++;loadS24();});
 $('#s24-detail-close')?.addEventListener('click',()=>{$('#s24-observation-detail').hidden=true;});
 const s24RetailerTitles={auchan:'Ашан',globus:'Глобус',dixy:'Дикси',chizhik:'Чижик',perekrestok:'Перекрёсток','5ka':'Пятёрочка',magnit:'Магнит'};
+function populateS24RetailerFilters(retailers){
+ const options='<option value="all">Все сети</option>'+(retailers||[]).map(r=>{
+  s24RetailerTitles[r.retailer_key]=r.title||r.retailer_key;
+  return '<option value="'+esc(r.retailer_key)+'">'+esc(r.title||r.retailer_key)+'</option>';
+ }).join('');
+ ['#s24-catalog-retailer','#s24-retailer-filter'].forEach(selector=>{
+  const select=$(selector);if(!select)return;
+  const current=select.value||'all';select.innerHTML=options;
+  select.value=(retailers||[]).some(r=>r.retailer_key===current)?current:'all';
+ });
+}
+async function loadS24CatalogFacets(){
+ const retailer=$('#s24-catalog-retailer')?.value||'all';
+ try{
+  const data=await api('/api/s24/catalog/facets?'+new URLSearchParams({retailer,limit:'250'}).toString());
+  if(!data.available)throw new Error(data.reason||'Фильтры S24 недоступны');
+  const category=$('#s24-catalog-category'),brand=$('#s24-catalog-brand');
+  const currentCategory=category.value,currentBrand=brand.value;
+  category.innerHTML='<option value="">Все категории</option>'+(data.categories||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.value)+' · '+num(x.product_count)+'</option>').join('');
+  brand.innerHTML='<option value="">Все бренды</option>'+(data.brands||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.value)+' · '+num(x.product_count)+'</option>').join('');
+  category.value=[...category.options].some(x=>x.value===currentCategory)?currentCategory:'';
+  brand.value=[...brand.options].some(x=>x.value===currentBrand)?currentBrand:'';
+  const hint=$('#s24-facets-hint');
+  if(hint)hint.textContent=(data.categories_truncated||data.brands_truncated)?'Показаны наиболее частые варианты; поиск доступен по всем значениям.':'Фильтры построены по каталогу выбранных сетей.';
+ }catch(err){
+  $('#s24-catalog-category').innerHTML='<option value="">Все категории</option>';
+  $('#s24-catalog-brand').innerHTML='<option value="">Все бренды</option>';
+  const hint=$('#s24-facets-hint');if(hint)hint.textContent=err.message;
+ }
+}
+
 function s24PriceFields(fields){return fields?.length?'<div class="s24-price-field-list">'+fields.map(f=>'<span><b>'+esc(f.field_name)+'</b><i>'+esc(s24Value(f.raw_value))+'</i></span>').join('')+'</div>':'<span class="muted-chip">Нет ценовых полей</span>';}
 function updateS24Selection(){
  const count=state.s24Selected.length;
  $('#s24-selected-count').textContent=count?'Выбрано: '+count+' · вручную, без автообъединения':'Выберите 2–6 товаров для сравнения';
  $('#s24-compare-run').disabled=count<2||count>6;
- $('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
+ $$('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
 }
 async function loadS24Catalog(){
  const body=$('#s24-catalog-body');if(!body)return;
  body.innerHTML='<tr><td colspan="8" class="empty-cell">Загружаем каталог…</td></tr>';
- const params=new URLSearchParams({retailer:$('#s24-catalog-retailer')?.value||'all',q:$('#s24-catalog-query')?.value||'',category:$('#s24-catalog-category')?.value||'',sort:$('#s24-catalog-sort')?.value||'recent',page:String(state.s24CatalogPage),page_size:String(state.s24CatalogPageSize)});
+ const params=new URLSearchParams({retailer:$('#s24-catalog-retailer')?.value||'all',q:$('#s24-catalog-query')?.value||'',category:$('#s24-catalog-category')?.value||'',brand:$('#s24-catalog-brand')?.value||'',sort:$('#s24-catalog-sort')?.value||'recent',page:String(state.s24CatalogPage),page_size:String(state.s24CatalogPageSize)});
  try{
   const data=await api('/api/s24/catalog?'+params.toString());
   state.s24CatalogTotal=Number(data.total||0);
@@ -455,12 +488,28 @@ function setS24Selected(id,enabled){
  else state.s24Selected=state.s24Selected.filter(value=>value!==id);
  updateS24Selection();
 }
-$('#s24-catalog-search')?.addEventListener('click',()=>{state.s24CatalogPage=1;loadS24Catalog();});
-['s24-catalog-query','s24-catalog-category'].forEach(id=>$('#'+id)?.addEventListener('keydown',e=>{if(e.key==='Enter'){state.s24CatalogPage=1;loadS24Catalog();}}));
-$('#s24-catalog-retailer')?.addEventListener('change',()=>{state.s24CatalogPage=1;loadS24Catalog();});
-$('#s24-catalog-sort')?.addEventListener('change',()=>{state.s24CatalogPage=1;loadS24Catalog();});
+let s24CatalogSearchTimer=null;
+function runS24CatalogSearch(){state.s24CatalogPage=1;loadS24Catalog();}
+$('#s24-catalog-search')?.addEventListener('click',runS24CatalogSearch);
+$('#s24-catalog-query')?.addEventListener('input',()=>{
+ clearTimeout(s24CatalogSearchTimer);
+ s24CatalogSearchTimer=setTimeout(runS24CatalogSearch,250);
+});
+$('#s24-catalog-query')?.addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(s24CatalogSearchTimer);runS24CatalogSearch();}});
+$('#s24-catalog-retailer')?.addEventListener('change',async()=>{state.s24CatalogPage=1;await loadS24CatalogFacets();loadS24Catalog();});
+['s24-catalog-category','s24-catalog-brand','s24-catalog-sort'].forEach(id=>$('#'+id)?.addEventListener('change',runS24CatalogSearch));
+$('#s24-catalog-page-size')?.addEventListener('change',e=>{state.s24CatalogPageSize=Number(e.target.value)||50;runS24CatalogSearch();});
+$('#s24-catalog-reset')?.addEventListener('click',async()=>{
+ $('#s24-catalog-retailer').value='all';$('#s24-catalog-query').value='';
+ $('#s24-catalog-sort').value='recent';$('#s24-catalog-page-size').value='50';
+ state.s24CatalogPageSize=50;state.s24CatalogPage=1;
+ await loadS24CatalogFacets();
+ $('#s24-catalog-category').value='';$('#s24-catalog-brand').value='';
+ state.s24Selected=[];updateS24Selection();$('#s24-compare-panel').hidden=true;
+ loadS24Catalog();
+});
 $('#s24-catalog-prev')?.addEventListener('click',()=>{if(state.s24CatalogPage>1){state.s24CatalogPage--;loadS24Catalog();}});
-$('#s24-catalog-next')?.addEventListener('click',()=>{state.s24CatalogPage++;loadS24Catalog();});
+$('#s24-catalog-next')?.addEventListener('click',()=>{if(state.s24CatalogPage<Math.ceil(state.s24CatalogTotal/state.s24CatalogPageSize)){state.s24CatalogPage++;loadS24Catalog();}});
 $('#s24-compare-run')?.addEventListener('click',compareS24Selected);
 $('#s24-compare-clear')?.addEventListener('click',()=>{state.s24Selected=[];updateS24Selection();$('#s24-compare-panel').hidden=true;});
 $('#s24-compare-close')?.addEventListener('click',()=>{$('#s24-compare-panel').hidden=true;});

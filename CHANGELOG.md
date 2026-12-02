@@ -2,6 +2,11 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
+### S24.7 — каталог
+- Добавлены динамические списки сетей, категорий и брендов на основе S24 read model; бренды фильтруются точным совпадением без объединения товаров разных сетей.
+- Каталог получил быстрый поиск с debounce, выбор размера страницы 25/50/100 и сортировку по количеству наблюдений.
+- Все новые запросы остаются GET-only и используют SQLite `mode=ro` / `query_only=ON`.
+
 ### Added
 - S24 confirmed-product catalogue: retailer/text/category filters, sorting, pagination, per-product detail with observation history and manual comparison of 2–6 selected products (PR #16).
 - Read-only GET routes for confirmed catalogue, product detail and manual comparison; candidate-status filtering in the observation browser.
