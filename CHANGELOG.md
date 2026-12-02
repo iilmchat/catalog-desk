@@ -1,42 +1,30 @@
 # Changelog
 
-## [Unreleased] — S24.5 multi-retailer catalog UI
+## [Unreleased] — S24 multi-retailer catalogue workspace
 
 ### Added
-- Отдельный S24 read model и GET API для сводки сетей, наблюдений, исходных деталей и журнала импортов.
-- Экран «S24 · Каталоги» с раздельными показателями подтверждённых товаров/наблюдений, фильтрами, пагинацией и деталями исходной записи.
-- Автотесты read-only модели: недоступная схема, сводка, фильтры, детали, импортный журнал и запрет записи через SQLite read-only connection.
+- S24 confirmed-product catalogue: retailer/text/category filters, sorting, pagination, per-product detail with observation history and manual comparison of 2–6 selected products (PR #16).
+- Read-only GET routes for confirmed catalogue, product detail and manual comparison; candidate-status filtering in the observation browser.
+- Magnit schema v2 integration and a separate guarded Magnit-only production import workflow over the verified six-retailer baseline (PR #13–#15).
+- Source mapping for the reviewed Magnit snapshot and a dated local API/UI acceptance report for the seven-source workspace.
 
 ### Changed
-- Legacy store switch и `catalog_config.py` остаются только для Пятёрочки/Перекрёстка; S24 использует отдельные retailer keys и не смешивается с legacy SAP/PLU моделью.
-- S24 read queries открывают SQLite `mode=ro` с `PRAGMA query_only=ON`; read model не создаёт и не мигрирует схему.
-
-### Safety
-- S24 UI не предоставляет импорт, identity promotion, enrichment, запись цены или изменение исходного наблюдения.
-- Ценовые поля показываются в исходном виде без валюты и смысловой интерпретации; asset URL не считается проверенным изображением.
+- S24 source set is now seven retailers: Auchan, Globus, Dixy, Chizhik, Perekrestok, Pyaterochka and Magnit.
+- Legacy `chain + SAP + PLU` remains separate and continues to serve the Pyaterochka/Perekrestok collection workflow.
+- Product identity remains retailer-scoped. Manual cross-retailer comparison does not infer identity matches.
+- Raw source price fields, currency status, semantic role and asset verification state remain unchanged; no inferred currency, price meaning or verified image is introduced by the UI.
+- Documentation and QA checklists distinguish the six-source 2026-11-27 smoke baseline from the seven-source local acceptance on 2026-12-02.
 
 ### Verified
-- GitHub Actions CI #183: Python, JS syntax, DOM harness и Chromium smoke на captured pages завершились успешно.
-- Локальный disposable-DB smoke: 114 Python tests OK; S24 summary/products/observation detail/imports и static assets доступны; POST на S24 mutation path отклонён с 404.
-- Фактические итоги: 6 imports, 152,874 confirmed products, 159,758 observations, 6,884 pending Dixy, 6,593 identity candidates, 767,683 price observations, 324,760 category observations, 159,758 assets, 0 verified assets.
-- Production DB main-file SHA-256 и WAL fingerprint совпали до/после; проверялась отдельная SQLite Backup API копия (`quick_check=ok`, FK=0). Полный отчёт: [S24_5_UI_SMOKE_20261127.md](docs/development/s24/S24_5_UI_SMOKE_20261127.md).
-- Осталась ручная визуальная приёмка нового S24 view в графическом браузере; Chromium workflow проверяет captured legacy pages, не новый S24 экран.
+- PR #16 GitHub Actions CI passed; local `tests.test_s24_read_model`: 12 tests passed; `node --check ui_v14/app.js` passed.
+- Local acceptance against the working SQLite database: S24 summary/catalog/Magnit/detail/compare/Dixy candidate filter returned HTTP 200; legacy stores/dashboard/products remained available; `/`, `/static/app.js`, `/static/style.css` returned HTTP 200.
+- User confirmed visual acceptance of the S24 workspace on 2026-12-02.
+- Observed local DB totals at acceptance: 7 committed imports, 174,000 confirmed products, 180,884 observations, 809,935 price observations, 324,760 category observations, 180,884 asset observations, 6,593 identity candidates and 0 verified assets. These are a dated environment snapshot, not hard-coded application constants.
+- The acceptance server was started directly with `Handler`, bypassing normal startup migration routines. No import or migration command was run during acceptance. The full evidence is in [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](docs/development/s24/S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
 
-
-## [Unreleased] — S23 API hardening
-
-### Added
-- Полевая provenance в `attributes_json._catalog_meta` (schema v2): для каждого реально captured-поля фиксируются логический источник, URL, время снимка и метод извлечения. Legacy `schema_version=1` сохраняется для чтения; SQLite migration и массовое переписывание не выполняются.
-- Изолированный модуль `s23_api_security.py` и unit tests для loopback peer, Host/Origin, типа содержимого, размера, UTF-8 и JSON object.
-- Тесты refresh token: повторный read-only claim, TTL expiration, параллельный record guard и consume после успешной записи.
-
-### Fixed
-- Локальный HTTP handler отклоняет запросы не с loopback, неподходящий Host/Origin и некорректные или чрезмерные JSON POST bodies. Разрешены локальный UI и retailer origins, используемые userscripts.
-- Provenance получает `collection_mode`, `source_url` и `captured_at` из корневого snapshot payload как для single refresh, так и для обычного detail import.
-
-Все значимые изменения проекта фиксируются в этом файле.
-Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
-версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
+### Remaining
+- CD-024/CD-025 remain open for additional real/captured Perekrestok description/composition states and field-level live validation.
+- S24.6 follow-ups: confirm Magnit store context, integrate Dixy detail stream, review the 7,134-row Pyaterochka snapshot, then plan Verny and Tvoydom adapters. See [TODO.md](TODO.md).
 
 ## [17.0.0] — 2026-11-26
 
@@ -250,11 +238,6 @@
 - Экспорт категорий, текущей страницы и карточки товара из видимого DOM.
 - `import_5ka_exports_v7.py`, `pyaterochka_prices_v7.xlsx/.csv`.
 
----
-
-## [Unreleased]
-
-Пока нет изменений.
 
 [Unreleased]: https://github.com/iilmchat/catalog-desk/compare/v17.0.0...HEAD
 [17.0.0]: https://github.com/iilmchat/catalog-desk/releases/tag/v17.0.0
