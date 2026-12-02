@@ -423,7 +423,7 @@ function updateS24Selection(){
  const count=state.s24Selected.length;
  $('#s24-selected-count').textContent=count?'Выбрано: '+count+' · вручную, без автообъединения':'Выберите 2–6 товаров для сравнения';
  $('#s24-compare-run').disabled=count<2||count>6;
- $('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
+ $$('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
 }
 async function loadS24Catalog(){
  const body=$('#s24-catalog-body');if(!body)return;
