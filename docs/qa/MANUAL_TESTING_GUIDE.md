@@ -106,7 +106,22 @@
 - [x] Локальный тестовый прогон: 12 `tests.test_s24_read_model` тестов, `node --check ui_v14/app.js`, основные S24 GET routes и static assets HTTP 200.
 - [ ] Для будущих приёмок зафиксировать hash SQLite/WAL до/после GET smoke отдельно; отсутствие записи в текущем сценарии не подменяет этот fingerprint check.
 
-## 10. Дефект найден
+## 10. S24.8 expanded confirmed-product detail
+
+- [ ] Открыть карточку товара из каталога каждой тестируемой сети; заголовок, сеть и external ID соответствуют выбранной записи.
+- [ ] Обзор показывает бренд, UOM, исходные category slug/ID, тип/поле external ID, первое/последнее появление и количество наблюдений; отсутствующие данные обозначены, не выводятся из названия.
+- [ ] Последнее наблюдение раскрыто по умолчанию; более ранние наблюдения можно раскрывать независимо.
+- [ ] Для каждого наблюдения видны identity/external-ID поля, исходная и UTC дата снимка, scrape status, created timestamp.
+- [ ] Provenance импорта показывает import ID/status, source filename, source SHA-256, imported timestamp, source record count и zero-based source record index.
+- [ ] Price observations показывают field name, исходное значение, value state, parse status, parsed decimal, quality, semantic role, currency code/status. Никакие цены не объединяются, не помечаются regular/promo и не снабжаются придуманной валютой.
+- [ ] Category observations показывают source field, path position и исходную метку; category slug/ID не превращается в breadcrumb.
+- [ ] Assets показывают source field, URL, классификацию, метод и verification status. Интерфейс не загружает URL и не встраивает непроверенные изображения.
+- [ ] Identity candidates отображаются с value/source/status; UI не продвигает и не подтверждает кандидатов.
+- [ ] Таблица source JSON показывает поля/типы/значения; полный raw JSON доступен отдельным раскрываемым блоком.
+- [ ] HTML-значения из источника отображаются как текст, не исполняются как разметка/скрипт.
+- [ ] API detail остаётся GET-only и использует read-only SQLite connection; hash БД до/после серии detail GET совпадает.
+
+## 11. Дефект найден
 
 Записать `CD-XXX` в [KNOWN_ISSUES.md](../KNOWN_ISSUES.md), статус `Open`,
 ссылка на шаг в [TODO_SPRINTS.md](../TODO_SPRINTS.md), приложить файл/шаг воспроизведения.
