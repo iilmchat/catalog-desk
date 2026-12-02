@@ -1,12 +1,12 @@
-# TODO_SPRINTS — шаги Catalog Desk V15–V17
+# TODO_SPRINTS — исторические этапы V15–V17 и текущие S23/S24
 
-**Дата:** 2026-11-24
+**Дата актуализации:** 2026-12-02
 **Master-план:** [TODO.md](../TODO.md)
 **Проблемы:** [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-**Всего:** 9 шагов (S15–S23); S15–S22 — исторические/завершённые этапы, S23 — текущий спринт.
+**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, но CD-024/CD-025 остаются follow-up. S24.5/S24.6 — реализованы для семи источников; расширение источников и Dixy detail stream остаются открытыми.
 
 Каждый шаг: тесты зелёные, `CHANGELOG.md` обновлён, отдельный коммит.
-Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; для S23 использовать `development/reports/s23/`.
+Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; отчёты S23 — `development/reports/s23/`; S24 acceptance — `development/s24/`.
 
 ---
 
@@ -43,7 +43,7 @@
 
 ## S23 — надёжность сбора и качество данных
 
-**Статус:** In Progress · **Обновлено:** 2026-11-26 · **Релизная база:** V17.0.0  
+**Статус:** Foundation merged · **Обновлено:** 2026-12-02 · **Релизная база:** V17.0.0  
 **Связанные проблемы:** CD-024, CD-025
 
 | Задача | Критерий приёмки |
@@ -60,9 +60,30 @@
 1. [x] Поднять LinkeDOM DOM runtime на captured HTML fixtures обеих сетей и проверить сборку payload без сети (PR #9).
 2. [x] Добавить Chromium smoke tests на captured HTML: реальный layout, innerText, computed visibility и пользовательское раскрытие секций (PR #10; CI #140).
 3. [x] Выполнить live single-refresh smoke на одной реальной карточке каждой сети: Пятёрочка PLU 4275044 и Перекрёсток PLU 4414429; оба обновления подтверждены, batch state не затронут.
-4. [ ] Проверить реальные страницы Перекрёстка с видимым/свёрнутым описанием и составом; сохранить обезличенные фикстуры только после подтверждения источника.
-5. [ ] Добавить состояния извлечения и provenance полей.
-6. [ ] Спроектировать retry queue и защиту локальных state-changing API.
-7. Только после этого переходить к расширению аналитики и отчётов.
+4. [x] Добавить field-level provenance и hardening loopback API (PR #11; 142 Python tests в CI).
+5. [ ] CD-024: получить и проверить реальные страницы Перекрёстка с видимым/свёрнутым описанием и составом.
+6. [ ] CD-025: расширять DOM regression на подтверждённых captured/live edge cases; LinkeDOM (PR #9) и Chromium (PR #10) уже реализованы.
+7. [ ] Отдельно спроектировать retry queue, correlation IDs и метрики — не считать их частью завершённых PR #9–#11.
+
+**Ограничение:** S23 не предполагает обход CAPTCHA, скрытых API магазинов или автоматического фонового браузера.
+
+---
+
+## S24.5/S24.6 — multi-retailer storage и read-only workspace
+
+**Статус:** Реализовано для семи источников; локальная приёмка завершена 2026-12-02. Merge history: PR #12–#16.
+
+| Область | Результат |
+| :--- | :--- |
+| Storage / import | Schema v2; шесть pinned source snapshots + отдельный guarded Magnit import |
+| Источники | Auchan, Globus, Dixy, Chizhik, Perekrestok, Pyaterochka, Magnit |
+| Confirmed-product catalog | Поиск, retailer/category filters, sorting, pagination |
+| Product detail | Карточка и история source observations |
+| Manual compare | 2–6 выбранных товаров; межсетевое identity остаётся unconfirmed |
+| QA | 12 S24 read-model tests, Node syntax, API smoke, static assets, manual browser acceptance |
+
+**Локальная acceptance snapshot:** 7 imports; 174,000 confirmed products; 180,884 observations; 809,935 price observations; 324,760 category observations; 180,884 asset observations; 6,593 identity candidates; 0 verified assets.
+
+Открытые продолжения S24.6: store context Магнита, Dixy detail enrichment, Verny, Tvoydom и отдельный review 7,134-row Pyaterochka snapshot. См. [TODO.md](../TODO.md) и [S24 acceptance report](development/s24/S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
 
 **Ограничение:** S23 не предполагает обход CAPTCHA, скрытых API магазинов или автоматического фонового браузера.

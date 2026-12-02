@@ -1,50 +1,63 @@
-# S24.6 — read-only multi-retailer catalog UI
+# S24 — read-only multi-retailer catalogue workspace
 
-## Scope
+## Scope and current state
 
-S24 is a parallel catalog model for seven retailer sources: Auchan (`auchan`), Globus (`globus`), Dixy (`dixy`), Chizhik (`chizhik`), Perekrestok (`perekrestok`), Pyaterochka (`5ka`) and Magnit (`magnit`). It is not an extension of the legacy `chain + SAP + PLU` model.
+S24 is a parallel catalog model for seven retailer sources: Auchan (`auchan`), Globus (`globus`), Dixy (`dixy`), Chizhik (`chizhik`), Perekrestok (`perekrestok`), Pyaterochka (`5ka`) and Magnit (`magnit`). It is independent of the legacy `chain + SAP + PLU` model, which remains limited to the Pyaterochka/Perekrestok workflows.
 
-The S24 workspace is a read-only view of the S24 schema. New installations use schema v2; the read model remains compatible with v1 during a controlled migration rollout. It does not create tables, migrate data, import JSON, download images, resolve identity candidates, or enqueue enrichment.
+The working S24 database accepted on 2026-12-02 contains seven committed imports, 174,000 confirmed products and 180,884 source observations. These are observed counts for that local database snapshot, not constants built into the application. Details and verification evidence: [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
 
 ## Read-only contract
 
 - `s24/read_model_v1.py` is the UI query layer for S24 tables.
 - Connections use SQLite URI `mode=ro` and `PRAGMA query_only=ON`.
-- The read model checks that all nine S24 tables exist and that `schema_version` is either `1` or `2`; unavailable schema returns `available=false`. New storage and importer code require v2.
+- The read model checks that all nine S24 tables exist and supports schema v1/v2 for controlled migration compatibility. Current S24 storage/import baseline is schema v2.
+- No S24 route imports JSON, downloads images, resolves identity candidates, changes source observations or enqueues enrichment.
+- S24 comparison is a caller-selected view only; it never confirms that products from different retailers are the same item.
 - The HTTP routes are GET-only:
   - `GET /api/s24/summary`
-  - `GET /api/s24/products?retailer=all&identity_status=all&q=&page=1&page_size=25`
+  - `GET /api/s24/catalog?retailer=all&q=&category=&sort=recent&page=1&page_size=50`
+  - `GET /api/s24/catalog/{catalog_product_id}`
+  - `GET /api/s24/compare?ids={id1},{id2}` — 2–6 confirmed product IDs
+  - `GET /api/s24/products?retailer=all&identity_status=all&candidate_status=all&q=&page=1&page_size=25`
   - `GET /api/s24/observations/{observation_id}`
   - `GET /api/s24/imports?limit=50`
-- No S24 POST or mutation route is registered. The S24 interface does not expose import or identity-resolution actions.
+- No S24 POST/mutation route is registered. Import and identity promotion are not available from the S24 UI.
 
 ## UI sections
 
-1. **S24 summary:** seven retailer rows, confirmed product counts, observations, resolved/pending/invalid identities, price/category/asset observations and candidates.
-2. **Import journal:** source filename, abbreviated SHA-256, source/committed record counts, import status and timestamp.
-3. **Observation browser:** retailer and identity filters, text search, pagination; rows represent source observations and are not collapsed into product rows.
-4. **Observation detail:** raw source JSON, source/import metadata, raw price fields, category observations, asset classifications and identity candidates.
+1. **S24 summary:** seven retailer rows; confirmed products, observations, identity states, price/category/asset counts and candidate totals.
+2. **Confirmed-product catalogue:** one row per retailer-scoped confirmed identity; filters by retailer, text and category; sorting by recent/name/brand/ID; pagination.
+3. **Product detail:** product identity plus recent observation history, raw records, named source price fields and provenance.
+4. **Manual comparison:** side-by-side view for 2–6 manually selected products. The response explicitly reports `cross_retailer_identity_confirmed=false`.
+5. **Observation browser:** retailer, identity-status and candidate-status filters, text search and pagination. Pending observations remain separate from confirmed products.
+6. **Observation detail:** raw source JSON, import metadata, raw price values, category observations, asset classifications and identity candidates.
+7. **Import journal:** source filename/hash, source and committed record counts, status and timestamp.
 
-## Data interpretation
+The catalogue read model clamps `page_size` to 10–100. A smaller requested value is normalized to 10.
 
-- Stable product identity is `(retailer_key, external_product_id)`; identical IDs across retailers are separate identities.
-- Pending observations have no stable catalog product and remain visible as pending.
-- Dixy URL candidates remain unverified/collision metadata; the UI cannot promote them.
-- Price fields remain separate by source field name. `semantic_role` and `currency_status` are displayed as stored; values are not normalized to rubles or given current/regular/promo meanings.
-- Category slug/id are metadata; they do not become breadcrumb/category-name observations.
-- Image URL classification is heuristic only. Only `verified_image` represents a checked image. URLs are shown as links and never fetched by the UI.
-- Legacy `catalog_config.py`, legacy selector, importer and enrichment queues remain for Pyaterochka/Perekrestok only.
+## Data interpretation and safeguards
 
-## Verified smoke
+- Stable product identity is `(retailer_key, external_product_id)`; an identical external ID in another retailer is a different identity.
+- Pending observations have no stable catalog product and remain pending.
+- Dixy URL candidates are unverified candidate metadata; the UI cannot promote them.
+- Price fields remain separate by source field name. `semantic_role` and `currency_status` are displayed as stored; values are not normalized to rubles or assigned current/regular/promo meanings.
+- Category slug/ID metadata does not become a breadcrumb/category-name observation.
+- Image URL classification is heuristic. Only `verified_image` represents a checked image. URLs are shown as links and never fetched by this UI.
+- No automatic cross-retailer matching, cheapest-price ranking or price normalization is inferred.
+- Legacy `catalog_config.py`, selector, importer and enrichment queues remain for Pyaterochka/Perekrestok only.
 
-The historical S24.5 disposable-database HTTP/API smoke report is [S24_5_UI_SMOKE_20261127.md](S24_5_UI_SMOKE_20261127.md). It records the six-source test baseline at that time; it does not constitute a Magnit production import or browser acceptance for the expanded source set.
+## Source boundaries
 
-## Tests
+- Six initial source snapshots (Auchan, Globus, Dixy, Chizhik, Perekrestok, Pyaterochka) are pinned in [SOURCE_SNAPSHOT_MANIFEST.json](source/SOURCE_SNAPSHOT_MANIFEST.json).
+- Magnit is a separately reviewed snapshot and is imported via the dedicated guarded workflow documented in [S24_MAGNIT_ONLY_PRODUCTION_IMPORT.md](S24_MAGNIT_ONLY_PRODUCTION_IMPORT.md). The source mapping records `store_code=992301`; geographic/store coverage is not inferred from that code.
+- Verny and Tvoydom are not part of the current seven-source baseline.
+- The later Pyaterochka file with 7,134 records differs from the imported 5,643-record baseline and requires separate review before any import.
+- `dixy_details.json` is a detail stream, not an eighth catalog source.
 
-- `tests/test_s24_read_model.py`: schema-unavailable behavior, aggregate counts, filters, related observations, import metadata, raw payload and read-only connection write rejection.
-- Full repository test command: `python -m unittest discover -s tests -p "test_*.py" -v`.
-- Manual/browser acceptance: [MANUAL_TESTING_GUIDE.md](../../qa/MANUAL_TESTING_GUIDE.md), section 8.
+## Tests and acceptance
 
-## Current source boundaries
-
-The S24 v2 storage/import contract supports the six established source snapshots plus the reviewed Magnit snapshot (21,126 records). This code change does not run a production import: Magnit must not be displayed as imported until a separately authorized apply completes. Verny and Tvoydom remain outside this source set. The later Pyaterochka file with 7,134 records is a different snapshot from the committed 5,643-record baseline. `dixy_details.json` is a separate detail stream, not an additional catalog.
+- Focused read-model tests: `python -m unittest tests.test_s24_read_model -v`.
+- Full repository suite: `python -m unittest discover -s tests -p "test_*.py" -v`.
+- Manual acceptance checklist: [MANUAL_TESTING_GUIDE.md](../../qa/MANUAL_TESTING_GUIDE.md), section 8.
+- Local browser/API acceptance: [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
+- Historical six-source disposable-DB smoke: [S24_5_UI_SMOKE_20261127.md](S24_5_UI_SMOKE_20261127.md).

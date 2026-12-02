@@ -1,11 +1,13 @@
 # Реестр технических рисков Catalog Desk
 
-**Актуально для V17 foundation + S23 DOM regression follow-up (2026-11-26).** Статусы ниже сверяются с реализацией и автоматическими тестами.
+**Актуально на 2026-12-02 · main включает PR #8–#16.** Статусы ниже сверены с merge history, CI и локальной приёмкой S24.
 
 ## S23 — надёжность метаданных и локального API
 
+Базовые изменения S23 объединены в main (PR #9–#11). CD-027 закрыта; CD-024/CD-025 остаются follow-up по реальному извлечению полей.
+
 ### CD-027 — Недостаточная детализация provenance и валидации локального API
-**Статус:** Implemented on S23 branch; CI verification pending. `_catalog_meta` schema v2 сохраняет provenance каждого captured-поля (логическое поле источника, URL, время снимка и метод `visible_dom`/`payload`/`taxonomy`), сохраняя прежние `extraction_status` и общую provenance для legacy-совместимости. Локальный HTTP handler проверяет loopback peer, Host и Origin (локальный UI или разрешённые домены двух userscript-магазинов), а POST принимает только bounded UTF-8 JSON object с `Content-Type: application/json`. Схема SQLite не меняется; существующие записи не переписываются.
+**Статус:** Fixed in main (PR #11, merged 2026-11-27). GitHub Actions CI прошёл: 142 Python tests, JavaScript syntax checks, LinkeDOM и Chromium regression. `_catalog_meta` schema v2 сохраняет provenance каждого captured-поля (логическое поле источника, URL, время снимка и метод `visible_dom`/`payload`/`taxonomy`), сохраняя прежние `extraction_status` и общую provenance для legacy-совместимости. Локальный HTTP handler проверяет loopback peer, Host и Origin (локальный UI или разрешённые домены двух userscript-магазинов), а POST принимает только bounded UTF-8 JSON object с `Content-Type: application/json`. Схема SQLite не меняется; существующие записи не переписываются.
 
 ## Исправления V15.1
 
@@ -22,7 +24,7 @@
 **Статус:** Fixed. Ограничение категорий на товар расширено до `(chain, sap_code, plu)`; после миграции выполняется `PRAGMA foreign_key_check`.
 
 ### CD-020 — Нет автоматической проверки изменений
-**Статус:** Implemented. GitHub Actions запускает Python unittest, проверяет синтаксис четырёх копий userscript, Node.js helper regression tests для обеих сетей и Python-тесты сохранённых DOM-фикстур. Полноценный browser-like DOM runtime harness остаётся отдельной задачей CD-025.
+**Статус:** Implemented. GitHub Actions запускает Python unittest, проверяет синтаксис четырёх копий userscript, Node.js helper regression tests для обеих сетей и Python-тесты сохранённых DOM-фикстур. LinkeDOM harness и Chromium smoke на captured pages добавлены в PR #9/#10; live/captured coverage реальных edge states остаётся в CD-025.
 
 ### CD-026 — Полнота данных не учитывает применимость атрибутов
 **Статус:** V17 foundation implemented. Добавлены классы food / pet_food / non_food / unknown, статусы применимости и результаты извлечения; N/A исключается из знаменателя, unknown не приравнивается к N/A. Generic «Состав» для non-food сохраняется как материалы. Метаданные находятся в `attributes_json._catalog_meta`, без миграции SQLite. Реальные сокращённые DOM-фикстуры non-food и Пятёрочки уже добавлены; дальнейшая работа — расширять taxonomy map и category-specific quality profiles только по новым наблюдаемым категориям. Schema migration отложена.
@@ -47,6 +49,8 @@
 
 ### CD-025 — DOM regression userscript и сборка payload
 **Статус:** Partially mitigated; automated regression baseline implemented. PR #9 добавил LinkeDOM harness (7 сценариев); PR #10 добавил Chromium smoke harness (3 сценария) на captured pages. GitHub Actions CI #140 прошёл успешно: 122 Python-теста, JS syntax checks, LinkeDOM и Chromium. Отдельно выполнен ручной live single-refresh smoke на реальных карточках Пятёрочки PLU `4275044` и Перекрёстка PLU `4414429`: оба обновления подтверждены уведомлением userscript, массовая очередь не затронута. Это подтверждает путь одноразового обновления на двух сетях, но ещё не является полевым аудитом каждого извлечённого значения и не проверяет реальное раскрытие описания на сайте. Следующий этап — проверить видимые/свёрнутые секции Перекрёстка и сохранять обезличенные fixtures после проверки источника. SQLite migration и массовое обогащение не входят в этот этап.
+
+## Продуктовый roadmap (идеи, не заведённые GitHub Issues)
 
 ## Продуктовые задачи следующего этапа
 

@@ -1,6 +1,6 @@
-# Документация Catalog Desk V16.1.0
+# Документация Catalog Desk V17 / S24
 
-**Обновлено:** 2026-11-26
+**Обновлено:** 2026-12-02
 **Назначение:** единая точка входа. Выберите роль и переходите по ссылке.
 
 ---
@@ -24,7 +24,7 @@ docs/
 ├── README.md                    ← этот хаб
 ├── KNOWN_ISSUES.md              ← реестр проблем (CD-XXX)
 ├── TODO_KI.md                   ← план устранения CD
-├── TODO_SPRINTS.md              ← разбивка на шаги/спринты S15–S22
+├── TODO_SPRINTS.md              ← исторические шаги S15–S22 и текущие S23/S24
 ├── user_guide/
 │   └── USER_GUIDE.md            ← пользовательские сценарии
 ├── qa/
@@ -35,7 +35,7 @@ docs/
     ├── RELEASES.md              ← процесс релиза
     ├── adr/                     ← архитектурные решения (CD-ADR-001…006)
     ├── reports/                 ← отчёты по шагам
-    ├── s24/                     ← S24.5 import и read-only UI
+    ├── s24/                     ← S24 storage v2, семь источников, read-only workspace и acceptance
     └── v15/                     ← дизайн многомагазинной версии
         ├── DESIGN.md
         ├── DESIGN_PARSERS.md
@@ -61,7 +61,9 @@ docs/
 
 - [RULES.md](development/RULES.md) — обязательные правила (версия 0.1).
 - [ARCHITECTURE.md](development/ARCHITECTURE.md) — текущая и целевая архитектура.
-- [S24_READ_ONLY_UI.md](development/s24/S24_READ_ONLY_UI.md) — отдельная модель наблюдений, read-only API и интерфейс S24.
+- [S24_READ_ONLY_UI.md](development/s24/S24_READ_ONLY_UI.md) — семь источников, read-only API, каталог, карточка и сравнение.
+- [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](development/s24/S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md) — локальная API/UI приёмка 2026-12-02.
+- [MAGNIT_SOURCE_MAPPING.md](development/s24/source/MAGNIT_SOURCE_MAPPING.md) — проверенные поля и ограничения Magnit snapshot.
 - [ADR-индекс](development/adr/README.md) — архитектурные решения.
 - [TODO.md](../TODO.md) — master-план по шагам; [TODO_SPRINTS.md](TODO_SPRINTS.md) — разбивка.
 
