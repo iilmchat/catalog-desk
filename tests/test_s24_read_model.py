@@ -15,6 +15,7 @@ from s24.read_model_v1 import (
     list_imports,
     list_observations,
     list_confirmed_products,
+    list_catalog_facets,
     get_confirmed_product,
     compare_confirmed_products,
     open_readonly,
@@ -190,6 +191,27 @@ class S24ReadModelTests(unittest.TestCase):
         self.assertEqual(product["price_fields"][0]["field_name"], "price_min")
         self.assertEqual(product["price_fields"][0]["raw_value"], 139.9)
         self.assertEqual(product["price_fields"][0]["semantic_role"], "unclassified")
+
+    def test_catalog_facets_include_observed_brands_categories_and_slugs(self):
+        facets = list_catalog_facets(self.db, retailer_key="dixy")
+        self.assertTrue(facets["available"])
+        self.assertEqual(facets["brands"][0]["value"], "Dolchemania")
+        values = {item["value"] for item in facets["categories"]}
+        self.assertIn("Кондитерские изделия", values)
+        self.assertIn("sweets", values)
+
+    def test_catalog_brand_filter_is_exact_and_case_insensitive(self):
+        matched = list_confirmed_products(self.db, retailer_key="dixy", brand="dolchemania")
+        self.assertEqual(matched["total"], 1)
+        rejected = list_confirmed_products(self.db, retailer_key="dixy", brand="Other brand")
+        self.assertEqual(rejected["total"], 0)
+
+    def test_catalog_facets_and_brand_filter_are_read_only(self):
+        before = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        list_catalog_facets(self.db, retailer_key="dixy")
+        list_confirmed_products(self.db, retailer_key="dixy", brand="Dolchemania")
+        after = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
 
     def test_confirmed_product_detail_includes_read_only_observation_history(self):
         catalog = list_confirmed_products(self.db, retailer_key="dixy")
