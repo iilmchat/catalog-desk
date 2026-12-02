@@ -447,23 +447,122 @@ async function loadS24Catalog(){
   updateS24Selection();
  }catch(err){body.innerHTML='<tr><td colspan="8" class="empty-cell">'+esc(err.message||'Ошибка каталога S24')+'</td></tr>';}
 }
+function s24DisplayValue(value){
+ if(value===null)return 'null';
+ if(value===undefined)return '—';
+ if(typeof value==='string')return value===''?'""':value;
+ if(typeof value==='object')return JSON.stringify(value);
+ return String(value);
+}
+function s24MetaTable(rows){
+ return '<div class="s24-meta-table"><table class="data-table"><tbody>'+rows.map(row=>'<tr><th>'+esc(row[0])+'</th><td>'+esc(s24DisplayValue(row[1]))+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function renderS24PriceDetails(fields){
+ if(!fields?.length)return '<div class="empty-inline">В этом наблюдении нет ценовых полей.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ИСХОДНОЕ ПОЛЕ</th><th>ИСХОДНОЕ ЗНАЧЕНИЕ</th><th>СОСТОЯНИЕ</th><th>РАЗБОР</th><th>КАЧЕСТВО</th><th>РОЛЬ</th><th>ВАЛЮТА</th></tr></thead><tbody>'+
+  fields.map(f=>'<tr><td><code>'+esc(f.field_name)+'</code></td><td>'+esc(s24DisplayValue(f.raw_value))+'</td><td>'+esc(s24DisplayValue(f.value_state))+'</td><td>'+esc(s24DisplayValue(f.parse_status))+(f.parsed_decimal_text!==null&&f.parsed_decimal_text!==undefined?'<div class="product-sub">'+esc(f.parsed_decimal_text)+'</div>':'')+'</td><td>'+esc(s24DisplayValue(f.value_quality))+'</td><td>'+esc(s24DisplayValue(f.semantic_role))+'</td><td>'+esc(s24DisplayValue(f.currency_code))+'<div class="product-sub">'+esc(s24DisplayValue(f.currency_status))+'</div></td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24CategoryDetails(categories){
+ if(!categories?.length)return '<div class="empty-inline">В этом наблюдении нет отдельных записей категорий.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ПОЛЕ ИСТОЧНИКА</th><th>ПОЗИЦИЯ</th><th>МЕТКА</th><th>ИСХОДНАЯ МЕТКА JSON</th></tr></thead><tbody>'+
+  categories.map(c=>'<tr><td><code>'+esc(c.source_field)+'</code></td><td>'+num(c.path_position)+'</td><td>'+esc(s24DisplayValue(c.label_text))+'</td><td><code>'+esc(s24DisplayValue(c.raw_label))+'</code></td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24AssetDetails(assets){
+ if(!assets?.length)return '<div class="empty-inline">В этом наблюдении нет записей об активах.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ПОЛЕ ИСТОЧНИКА</th><th>URL</th><th>КЛАССИФИКАЦИЯ</th><th>МЕТОД</th><th>ПРОВЕРКА</th></tr></thead><tbody>'+
+  assets.map(a=>{
+   const href=safeUrl(a.asset_url);
+   const url=href?'<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(a.asset_url)+'</a>':esc(s24DisplayValue(a.asset_url));
+   return '<tr><td><code>'+esc(a.source_field)+'</code></td><td class="s24-url-cell">'+url+'</td><td>'+esc(a.url_classification)+'</td><td>'+esc(a.classification_method)+'</td><td>'+esc(a.verification_status)+'</td></tr>';
+  }).join('')+
+  '</tbody></table></div><p class="s24-detail-note">Ссылки не загружаются интерфейсом. Статус unverified не означает, что URL ведёт на изображение.</p>';
+}
+function renderS24CandidateDetails(candidates){
+ if(!candidates?.length)return '<div class="empty-inline">Для этого наблюдения кандидаты идентификации не зарегистрированы.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ЗНАЧЕНИЕ КАНДИДАТА</th><th>ИСТОЧНИК</th><th>СТАТУС</th><th>ДОБАВЛЕН</th></tr></thead><tbody>'+
+  candidates.map(c=>'<tr><td><code>'+esc(c.candidate_value)+'</code></td><td>'+esc(c.candidate_source)+'</td><td>'+esc(c.candidate_status)+'</td><td>'+date(c.created_at_utc)+'</td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24RawPayload(raw){
+ if(raw===null||raw===undefined)return '<div class="empty-inline">Исходная JSON-запись отсутствует.</div>';
+ let pretty;
+ try{pretty=JSON.stringify(raw,null,2);}catch(_){pretty=s24DisplayValue(raw);}
+ const fields=raw&&typeof raw==='object'&&!Array.isArray(raw)?Object.entries(raw):[];
+ const table=fields.length?'<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>КЛЮЧ ИСХОДНОГО JSON</th><th>ТИП</th><th>ЗНАЧЕНИЕ</th></tr></thead><tbody>'+
+  fields.map(([key,value])=>'<tr><td><code>'+esc(key)+'</code></td><td>'+esc(value===null?'null':Array.isArray(value)?'array':typeof value)+'</td><td class="s24-raw-value">'+esc(s24DisplayValue(value))+'</td></tr>').join('')+
+  '</tbody></table></div>':'';
+ return table+'<details class="s24-json-details"><summary>Показать полный исходный JSON</summary><pre>'+esc(pretty)+'</pre></details>';
+}
+function renderS24ObservationDetail(o,index){
+ const observationDate=o.scraped_at_raw||o.scraped_at_utc||o.created_at_utc;
+ const sourceRows=[
+  ['ID наблюдения',o.observation_id],
+  ['Статус идентичности',o.identity_status],
+  ['Сеть в исходной записи',o.source_retailer_label],
+  ['Исходное поле внешнего ID',o.source_external_id_field],
+  ['Тип внешнего ID в источнике',o.source_external_id_type],
+  ['Внешний ID из источника',o.source_external_product_id],
+  ['Исходное значение внешнего ID (JSON)',o.source_external_id_raw_json],
+  ['Дата снимка как в источнике',o.scraped_at_raw],
+  ['Дата снимка UTC',o.scraped_at_utc],
+  ['Статус даты снимка',o.scraped_at_status],
+  ['Создано в хранилище UTC',o.created_at_utc]
+ ];
+ const importRows=[
+  ['ID импорта',o.import_id],
+  ['Файл источника',o.source_file_name],
+  ['Статус импорта',o.import_status],
+  ['Время импорта UTC',o.imported_at_utc],
+  ['SHA-256 источника',o.source_sha256],
+  ['Строк в исходном файле',o.source_record_count],
+  ['Индекс записи (с нуля)',o.source_record_index]
+ ];
+ return '<details class="s24-observation-card" '+(index===0?'open':'')+'><summary><span class="s24-observation-summary-main"><strong>Наблюдение #'+num(o.observation_id)+'</strong><span>'+esc(date(observationDate))+'</span></span><span class="s24-observation-summary-meta"><span>'+esc(o.source_file_name||'Источник не указан')+'</span><span>'+num(o.price_fields?.length||0)+' ценовых полей</span><span>'+num(o.categories?.length||0)+' категорий</span><span>'+num(o.assets?.length||0)+' активов</span></span></summary>'+
+  '<div class="s24-observation-content">'+
+   '<section><h4>Идентичность и исходные временные отметки</h4>'+s24MetaTable(sourceRows)+'</section>'+
+   '<section><h4>Происхождение импорта</h4>'+s24MetaTable(importRows)+'</section>'+
+   '<section><h4>Ценовые поля источника ('+num(o.price_fields?.length||0)+')</h4>'+renderS24PriceDetails(o.price_fields)+'</section>'+
+   '<section><h4>Категорийные наблюдения ('+num(o.categories?.length||0)+')</h4>'+renderS24CategoryDetails(o.categories)+'</section>'+
+   '<section><h4>Активы и ссылки ('+num(o.assets?.length||0)+')</h4>'+renderS24AssetDetails(o.assets)+'</section>'+
+   '<section><h4>Кандидаты идентичности ('+num(o.identity_candidates?.length||0)+')</h4>'+renderS24CandidateDetails(o.identity_candidates)+'</section>'+
+   '<section><h4>Исходные поля записи</h4>'+renderS24RawPayload(o.raw_record)+'</section>'+
+  '</div></details>';
+}
 function renderS24ProductDetail(data){
- const p=data.product,rows=data.observations||[],retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key,latest=rows[0]||{};
- const rawUrl=safeUrl(latest.product_url),imageUrl=safeUrl(latest.image_url);
- const history=rows.map(o=>{
-  const prices=(o.price_fields||[]).map(f=>'<div class="s24-history-price"><b>'+esc(f.field_name)+'</b><span>'+esc(s24Value(f.raw_value))+'</span><small>'+esc(f.value_state)+' · '+esc(f.semantic_role)+' · '+esc(f.currency_status)+'</small></div>').join('');
-  const assets=(o.assets||[]).map(a=>esc(a.url_classification)+' / '+esc(a.verification_status)).join(', ')||'—';
-  return '<article class="s24-history-card"><div class="s24-history-head"><strong>Наблюдение #'+num(o.observation_id)+'</strong><span>'+date(o.scraped_at_raw||o.created_at_utc)+'</span></div><div class="product-sub">'+esc(o.source_file_name||'')+' · индекс '+num(o.source_record_index)+'</div><div class="s24-history-prices">'+(prices||'<span>Ценовых полей нет</span>')+'</div><div class="product-sub">Активы: '+assets+'</div></article>';
- }).join('');
- $('#s24-catalog-detail-title').textContent=(latest.product_name||'Товар')+' · '+retailer;
- $('#s24-catalog-detail-content').innerHTML='<div class="s24-detail-grid">'+
-  '<div><small>СЕТЬ</small><strong>'+esc(retailer)+'</strong></div><div><small>ПОДТВЕРЖДЁННЫЙ ID</small><code>'+esc(p.external_product_id)+'</code></div>'+
-  '<div><small>ТИП ID</small><span>'+esc(p.first_external_id_type)+'</span></div><div><small>НАБЛЮДЕНИЙ</small><strong>'+num(data.observations_total)+'</strong></div>'+
-  '<div><small>ПЕРВОЕ ПОЯВЛЕНИЕ</small><span>'+date(p.first_seen_at_utc)+'</span></div><div><small>ПОСЛЕДНЕЕ ПОЯВЛЕНИЕ</small><span>'+date(p.last_seen_at_utc)+'</span></div></div>'+
-  '<div class="s24-link-row">'+(rawUrl?'<a href="'+esc(rawUrl)+'" target="_blank" rel="noopener noreferrer">Страница источника ↗</a>':'<span>Ссылка на источник отсутствует</span>')+(imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения ↗</a>':'<span>URL изображения отсутствует</span>')+'</div>'+
-  '<h3>История исходных наблюдений</h3><p class="panel-subtitle">Последние '+rows.length+' из '+num(data.observations_total)+' наблюдений. Значения не нормализованы в цену без подтверждённой семантики и валюты.</p>'+
-  (history||'<div class="empty-inline">История отсутствует.</div>');
- $('#s24-catalog-product-detail').hidden=false;$('#s24-catalog-product-detail').scrollIntoView({behavior:'smooth',block:'start'});
+ const p=data.product||{},rows=data.observations||[],latest=rows[0]||{};
+ const retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key||'—';
+ const title=latest.product_name||'Товар без названия';
+ const brand=latest.brand||'Не указано в источнике';
+ const productUrl=safeUrl(latest.product_url),imageUrl=safeUrl(latest.image_url);
+ $('#s24-catalog-detail-title').textContent=title+' · '+retailer;
+ const overview=[
+  ['Сеть',retailer],
+  ['Подтверждённый ID',p.external_product_id],
+  ['Тип ID при создании',p.first_external_id_type],
+  ['Бренд в последнем наблюдении',brand],
+  ['Единица измерения из источника',latest.uom],
+  ['Category slug',latest.category_slug],
+  ['Category ID',latest.category_id],
+  ['Исходный тип external ID',latest.source_external_id_type],
+  ['Поле external ID',latest.source_external_id_field],
+  ['Всего подтверждённых наблюдений',data.observations_total],
+  ['Первое появление UTC',p.first_seen_at_utc],
+  ['Последнее появление UTC',p.last_seen_at_utc]
+ ];
+ const links='<div class="s24-link-row">'+
+  (productUrl?'<a href="'+esc(productUrl)+'" target="_blank" rel="noopener noreferrer">Страница товара в источнике ↗</a>':'<span>Страница товара в источнике отсутствует</span>')+
+  (imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения (не проверен) ↗</a>':'<span>URL изображения отсутствует</span>')+
+  '</div>';
+ const observationHistory=rows.length?rows.map((o,index)=>renderS24ObservationDetail(o,index)).join(''):'<div class="empty-inline">Подтверждённые наблюдения не найдены.</div>';
+ $('#s24-catalog-detail-content').innerHTML=
+  '<section class="s24-product-overview"><h3>Сведения о товаре</h3><p class="s24-detail-note">Поля ниже отражают последний доступный снимок источника и сохранённую идентичность внутри выбранной сети. Пустые значения не восстанавливаются предположениями.</p>'+
+  '<div class="s24-detail-grid">'+overview.map(row=>'<div><small>'+esc(row[0])+'</small><strong>'+esc(s24DisplayValue(row[1]))+'</strong></div>').join('')+'</div>'+links+'</section>'+
+  '<section class="s24-observation-history"><div class="s24-history-section-head"><div><h3>История исходных наблюдений</h3><p class="panel-subtitle">Показаны последние '+num(rows.length)+' из '+num(data.observations_total||0)+' подтверждённых наблюдений. Самое новое наблюдение раскрыто; остальные можно открыть отдельно.</p></div></div>'+
+  (rows.length?observationHistory:'<div class="empty-inline">История отсутствует.</div>')+'</section>';
+ $('#s24-catalog-product-detail').hidden=false;
+ $('#s24-catalog-product-detail').scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function openS24CatalogProduct(id){
  $('#s24-catalog-product-detail').hidden=false;$('#s24-catalog-detail-title').textContent='Загрузка карточки…';$('#s24-catalog-detail-content').innerHTML='<div class="empty-inline">Читаем подтверждённый ID и историю…</div>';
