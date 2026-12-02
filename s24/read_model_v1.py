@@ -454,12 +454,127 @@ def list_imports(database: str | Path, *, limit: int = 50) -> dict[str, Any]:
 
 
 
+def list_catalog_facets(
+    database: str | Path,
+    *,
+    retailer_key: str = "all",
+    limit: int = 250,
+) -> dict[str, Any]:
+    """Return bounded brand/category facet options for the latest confirmed catalog."""
+    retailer_key = str(retailer_key or "all").strip().lower()
+    if retailer_key not in {"all", *RETAILERS}:
+        raise ValueError("Unknown retailer_key")
+    try:
+        limit = min(500, max(1, int(limit)))
+    except (TypeError, ValueError):
+        raise ValueError("limit must be an integer") from None
+
+    latest_from = """
+        FROM retailer_catalog_products p
+        JOIN retailer_product_observations o
+          ON o.observation_id=(
+              SELECT o2.observation_id
+              FROM retailer_product_observations o2
+              WHERE o2.catalog_product_id=p.catalog_product_id
+                AND o2.identity_status='resolved'
+              ORDER BY COALESCE(o2.scraped_at_utc,o2.created_at_utc) DESC,
+                       o2.observation_id DESC
+              LIMIT 1
+          )
+    """
+    where = []
+    args: list[Any] = []
+    if retailer_key != "all":
+        where.append("p.retailer_key=?")
+        args.append(retailer_key)
+    clause = " WHERE " + " AND ".join(where) if where else ""
+
+    with closing(open_readonly(database)) as conn:
+        available, reason = _schema_state(conn)
+        if not available:
+            return {
+                "available": False, "reason": reason, "retailer_key": retailer_key,
+                "brands": [], "categories": [],
+            }
+
+        brand_rows = conn.execute(
+            """
+            SELECT TRIM(o.brand) AS value, COUNT(*) AS product_count
+            """ + latest_from + clause + ((" AND " if clause else " WHERE ")
+                + "o.brand IS NOT NULL AND TRIM(o.brand)<>''") + """
+            GROUP BY TRIM(o.brand) COLLATE NOCASE
+            ORDER BY product_count DESC, value COLLATE NOCASE ASC
+            LIMIT ?
+            """,
+            tuple(args) + (limit,),
+        ).fetchall()
+
+        category_rows = conn.execute(
+            """
+            SELECT TRIM(c.label_text) AS value,
+                   COUNT(DISTINCT p.catalog_product_id) AS product_count
+            """ + latest_from + """
+            JOIN retailer_product_category_observations c
+              ON c.observation_id=o.observation_id
+            """ + clause + ((" AND " if clause else " WHERE ")
+                + "c.label_text IS NOT NULL AND TRIM(c.label_text)<>''") + """
+            GROUP BY TRIM(c.label_text) COLLATE NOCASE
+            ORDER BY product_count DESC, value COLLATE NOCASE ASC
+            LIMIT ?
+            """,
+            tuple(args) + (limit,),
+        ).fetchall()
+
+        slug_rows = conn.execute(
+            """
+            SELECT TRIM(o.category_slug) AS value, COUNT(*) AS product_count
+            """ + latest_from + clause + ((" AND " if clause else " WHERE ")
+                + "o.category_slug IS NOT NULL AND TRIM(o.category_slug)<>''") + """
+            GROUP BY TRIM(o.category_slug) COLLATE NOCASE
+            ORDER BY product_count DESC, value COLLATE NOCASE ASC
+            LIMIT ?
+            """,
+            tuple(args) + (limit,),
+        ).fetchall()
+
+        category_counts: dict[str, int] = {}
+        for row in category_rows:
+            value = str(row["value"])
+            category_counts[value] = max(category_counts.get(value, 0), int(row["product_count"]))
+        for row in slug_rows:
+            value = str(row["value"])
+            category_counts[value] = max(category_counts.get(value, 0), int(row["product_count"]))
+
+        brands = [
+            {"value": str(row["value"]), "product_count": int(row["product_count"])}
+            for row in brand_rows
+        ]
+        categories = [
+            {"value": value, "product_count": count}
+            for value, count in sorted(
+                category_counts.items(), key=lambda item: (-item[1], item[0].casefold())
+            )[:limit]
+        ]
+        return {
+            "available": True,
+            "retailer_key": retailer_key,
+            "brands": brands,
+            "categories": categories,
+            "brands_truncated": len(brand_rows) == limit,
+            "categories_truncated": (
+                len(category_rows) == limit or len(slug_rows) == limit
+                or len(category_counts) > limit
+            ),
+        }
+
+
 def list_confirmed_products(
     database: str | Path,
     *,
     retailer_key: str = "all",
     query: str = "",
     category: str = "",
+    brand: str = "",
     sort_by: str = "recent",
     page: int = 1,
     page_size: int = 50,
@@ -472,6 +587,7 @@ def list_confirmed_products(
     retailer_key = str(retailer_key or "all").strip().lower()
     query = str(query or "").strip()[:160]
     category = str(category or "").strip()[:120]
+    brand = str(brand or "").strip()[:120]
     sort_by = str(sort_by or "recent").strip().lower()
     if retailer_key not in {"all", *RETAILERS}:
         raise ValueError("Unknown retailer_key")
@@ -480,6 +596,9 @@ def list_confirmed_products(
         "name": "COALESCE(o.product_name,'') COLLATE NOCASE ASC, p.retailer_key, p.external_product_id",
         "brand": "COALESCE(o.brand,'') COLLATE NOCASE ASC, COALESCE(o.product_name,''), p.external_product_id",
         "id": "p.external_product_id COLLATE NOCASE ASC, p.retailer_key",
+        "observations": "(SELECT COUNT(*) FROM retailer_product_observations oc "
+                       "WHERE oc.catalog_product_id=p.catalog_product_id) DESC, "
+                       "COALESCE(o.product_name,'') COLLATE NOCASE ASC",
     }.get(sort_by)
     if order_by is None:
         raise ValueError("Unknown sort_by")
@@ -511,6 +630,9 @@ def list_confirmed_products(
             "(COALESCE(c.label_text,'') LIKE ? OR c.raw_label_json LIKE ?)))"
         )
         args.extend([like_category] * 3)
+    if brand:
+        where.append("LOWER(TRIM(COALESCE(o.brand,'')))=LOWER(?)")
+        args.append(brand)
     clause = " WHERE " + " AND ".join(where) if where else ""
     latest_from = """
         FROM retailer_catalog_products p
@@ -562,6 +684,7 @@ def list_confirmed_products(
             "pages": (total + page_size - 1) // page_size,
             "sort_by": sort_by,
             "retailer_key": retailer_key,
+            "brand": brand,
         }
 
 
