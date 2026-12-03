@@ -3,7 +3,7 @@
 **Дата актуализации:** 2026-12-03
 **Master-план:** [TODO.md](../TODO.md)
 **Проблемы:** [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.10 завершены по реализации и локальной приёмке; PR #21 открыт для review. Расширение источников остаётся отдельным backlog.
+**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.10 завершены по реализации и локальной приёмке; PR #21 merged 2026-12-03 (`235ceba`), post-merge CI #279 passed. Расширение источников остаётся отдельным backlog.
 
 Каждый шаг: тесты зелёные, `CHANGELOG.md` обновлён, отдельный коммит.
 Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; отчёты S23 — `development/reports/s23/`; S24 acceptance — `development/s24/`.
@@ -132,7 +132,7 @@
 
 ## S24.10 — Magnit store context
 
-**Статус:** реализация и локальная acceptance завершены 2026-12-03; PR #21 открыт для review. CI run #276 passed на implementation head `18123a7`. Спецификация: [S24_10_MAGNIT_STORE_CONTEXT.md](development/s24/S24_10_MAGNIT_STORE_CONTEXT.md).
+**Статус:** реализация и локальная acceptance завершены 2026-12-03; PR #21 merged в `main` (`235ceba`). Implementation CI #276 и post-merge CI #279 passed. Спецификация: [S24_10_MAGNIT_STORE_CONTEXT.md](development/s24/S24_10_MAGNIT_STORE_CONTEXT.md).
 
 - [x] Read-only audit: все 21 126 записей содержат только `store_code="992301"` как store field; иных store/location keys нет.
 - [x] Сверить внешний справочник ТТ `992301`: «Краснодар 2 Дзержинского», адрес ул. им. Дзержинского, 42, код РЦ `237000`.
