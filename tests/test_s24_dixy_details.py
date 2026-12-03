@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from s24.schema_v1 import apply_schema, connect
+from tools.s24_dixy_detail_pilot import run_pilot
 from s24.dixy_details_v1 import (
     EXPECTED_SOURCE_RECORDS,
     EXPECTED_SOURCE_SHA256,
@@ -214,6 +215,53 @@ class DixyDetailStreamTests(unittest.TestCase):
                 "UPDATE retailer_product_detail_observations "
                 "SET source_external_product_id='changed' WHERE source_record_index=0"
             )
+
+    def test_disposable_pilot_migrates_v2_copy_and_preserves_source_database(self):
+        source_db = self.root / "source-v2.sqlite3"
+        source = connect(str(source_db))
+        try:
+            apply_schema(source)
+            source.executemany(
+                """
+                INSERT INTO retailer_catalog_products(
+                    retailer_key,external_product_id,first_external_id_type
+                ) VALUES('dixy',?,'string')
+                """,
+                [("2001",), ("2002",)],
+            )
+            source.execute("CREATE TABLE legacy_products(id INTEGER PRIMARY KEY)")
+            source.execute("INSERT INTO legacy_products VALUES(1)")
+            source.execute("DROP TABLE retailer_product_detail_observations")
+            source.execute("DROP TABLE retailer_product_detail_imports")
+            source.execute(
+                "UPDATE retailer_catalog_meta SET meta_value='2' WHERE meta_key='schema_version'"
+            )
+            source.commit()
+        finally:
+            source.close()
+
+        digest = write_source(self.source, self.sample_rows())
+        output = self.root / "detail-pilot-output"
+        report = run_pilot(
+            source_db, self.source, output,
+            expected_source_sha256=digest, expected_source_count=2,
+        )
+        self.assertTrue(report["pilot_passed"])
+        self.assertTrue(report["schema_migration_applied"])
+        self.assertEqual(report["disposable_schema_version"], "3")
+        self.assertEqual(report["detail_observation_count"], 2)
+        self.assertEqual(
+            report["detail_observations_by_state"],
+            {"enriched": 1, "identity_only": 1},
+        )
+        self.assertTrue(report["idempotency_noop_confirmed"])
+        self.assertTrue(report["source_database_unchanged"])
+        self.assertTrue(report["source_file_unchanged"])
+        self.assertTrue(report["legacy_objects_and_row_counts_unchanged"])
+        self.assertEqual(report["foreign_key_violations"], 0)
+        self.assertEqual(report["sqlite_quick_check"], "ok")
+        saved = json.loads(Path(report["report_path"]).read_text(encoding="utf-8"))
+        self.assertTrue(saved["pilot_passed"])
 
     def test_production_snapshot_constants_match_audited_profile(self):
         self.assertEqual(EXPECTED_SOURCE_RECORDS, 8427)
