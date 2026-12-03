@@ -131,7 +131,7 @@ def make_v1_fixture() -> sqlite3.Connection:
 
 
 class S24SchemaMigrationTests(unittest.TestCase):
-    def test_v1_to_v2_preserves_rows_ids_sequences_indexes_triggers_and_foreign_keys(self):
+    def test_v1_to_v3_preserves_rows_ids_sequences_indexes_triggers_and_foreign_keys(self):
         conn = make_v1_fixture()
         try:
             self.assertEqual(
@@ -153,7 +153,7 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 conn.execute(
                     "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
                 ).fetchone()[0],
-                "2",
+                "3",
             )
             self.assertEqual(
                 tuple(conn.execute(
@@ -257,6 +257,51 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 ).fetchone()[0],
                 "magnit",
             )
+        finally:
+            if conn.in_transaction:
+                conn.rollback()
+            conn.close()
+
+    def test_v2_to_v3_adds_detail_tables_without_changing_catalogue_rows(self):
+        conn = make_v1_fixture()
+        try:
+            self.assertTrue(apply_schema(conn))
+            conn.execute("DROP TABLE retailer_product_detail_observations")
+            conn.execute("DROP TABLE retailer_product_detail_imports")
+            conn.execute(
+                "UPDATE retailer_catalog_meta SET meta_value='2' WHERE meta_key='schema_version'"
+            )
+            conn.commit()
+
+            before = {
+                table: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                for table in (
+                    "retailer_catalog_imports", "retailer_catalog_products",
+                    "retailer_product_observations", "retailer_product_price_observations",
+                    "retailer_product_category_observations", "retailer_product_asset_observations",
+                )
+            }
+            self.assertTrue(apply_schema(conn))
+            self.assertEqual(
+                conn.execute(
+                    "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+                ).fetchone()[0],
+                "3",
+            )
+            self.assertEqual(
+                {
+                    table: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                    for table in before
+                },
+                before,
+            )
+            self.assertIsNotNone(conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='retailer_product_detail_observations'"
+            ).fetchone())
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertFalse(apply_schema(conn))
         finally:
             if conn.in_transaction:
                 conn.rollback()
