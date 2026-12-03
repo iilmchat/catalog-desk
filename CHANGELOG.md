@@ -2,7 +2,20 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
-### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 ожидает merge)
+### S24.10 — Magnit store context (реализация и локальная приёмка завершены; PR #21 открыт для review)
+- Read-only mapping for the reviewed Magnit snapshot identifies source `store_code=992301` as the trade point «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, regional-center code `237000`.
+- Context is bound to the exact reviewed source SHA-256/count and raw string store code; it is reference metadata, not a product field. The snapshot represents one trade point, not the whole Magnit chain.
+- No schema migration or production SQLite write is part of S24.10.
+
+### Verified (local acceptance, 2026-12-03)
+- Windows focused checks: 3 store-context + 19 S24 read-model + 16 Magnit pilot regression tests = **38 passed**; `node --check ui_v14/app.js` and `git diff --check` passed.
+- Production SQLite quick check was `ok`, foreign-key violations were 0; a temporary SQLite backup was created. Production DB/WAL/SHM SHA-256 fingerprints were unchanged across copy creation.
+- Direct isolated server startup used `Handler` with `DB_PATH` redirected to the disposable copy, bypassing `main()` and migrations. Health, S24 summary, imports, observation detail, confirmed-product detail and static UI routes were verified.
+- API checks: Magnit import #7 is committed with 21,126 rows; store context resolves only for Magnit and exact source code `992301`; the raw source value is preserved. Summary/import/observation/product history routes passed.
+- Browser Source Trace acceptance: observation #180884 / confirmed product #174000 displayed source field/type, store code, name, address, regional-center code, reviewed snapshot SHA/count/date, reference links and explicit single-store scope note.
+- GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`. No production migration/import, source rewrite or image download occurred.
+
+### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 merged в main)
 - Добавлена отдельная S24 schema v3 migration с detail-import journal и неизменяемыми detail observations; исходные catalogue observations и price/category tables не переписываются.
 - Добавлены source validator и disposable-DB pilot: точный string-ID join только с существующими Dixy products, hash/count pinning, import idempotency, FK/quick_check и сравнение legacy/base S24 counts.
 - Read-only product detail model и UI получили отдельную историю Dixy detail observations с provenance и raw JSON; отсутствующие поля не восстанавливаются, основной каталоговый заголовок не заменяется.
@@ -54,7 +67,7 @@
 
 ### Remaining
 - CD-024/CD-025 remain open for additional real/captured Perekrestok description/composition states and field-level live validation.
-- S24.6 follow-ups: confirm Magnit store context, integrate Dixy detail stream, review the 7,134-row Pyaterochka snapshot, then plan Verny and Tvoydom adapters. See [TODO.md](TODO.md).
+- S24 follow-ups: review the 7,134-row Pyaterochka snapshot, then plan Verny and Tvoydom adapters. Magnit store context (S24.10) and Dixy detail stream (S24.9) are implemented and locally accepted. See [TODO.md](TODO.md).
 
 Все значимые изменения проекта фиксируются в этом файле. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [Semantic Versioning](https://semver.org/lang/ru/).
 

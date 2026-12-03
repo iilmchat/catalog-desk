@@ -3,7 +3,7 @@
 **Дата актуализации:** 2026-12-03
 **Master-план:** [TODO.md](../TODO.md)
 **Проблемы:** [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.8 завершены для семи источников; S24.9 (Dixy detail enrichment) реализован и принят локально в PR #20, ожидает merge. Расширение источников остаётся отдельным backlog.
+**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.10 завершены по реализации и локальной приёмке; PR #21 открыт для review. Расширение источников остаётся отдельным backlog.
 
 Каждый шаг: тесты зелёные, `CHANGELOG.md` обновлён, отдельный коммит.
 Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; отчёты S23 — `development/reports/s23/`; S24 acceptance — `development/s24/`.
@@ -111,7 +111,7 @@
 
 ## S24.9 — Dixy detail enrichment stream
 
-**Статус:** реализация и локальная приёмка завершены 2026-12-03 в PR #20; ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Полная спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+**Статус:** реализация и локальная приёмка завершены 2026-12-03; PR #20 объединён в `main` (`96b287d`). Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Полная спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
 | Показатель | Результат |
 | :--- | ---: |
@@ -129,3 +129,16 @@
 - [x] Disposable-DB pilot: migration only on copy, first import + repeat no-op, FK=0, `quick_check=ok`, legacy fingerprint unchanged, source DB/WAL and source JSON unchanged.
 - [x] Read-only API/UI detail history с provenance и raw JSON; без перезаписи catalogue observations.
 - [x] Локальная приёмка API и браузера на enriched и identity-only товарах; production migration/import не выполнялись.
+
+## S24.10 — Magnit store context
+
+**Статус:** реализация и локальная acceptance завершены 2026-12-03; PR #21 открыт для review. CI run #276 passed на implementation head `18123a7`. Спецификация: [S24_10_MAGNIT_STORE_CONTEXT.md](development/s24/S24_10_MAGNIT_STORE_CONTEXT.md).
+
+- [x] Read-only audit: все 21 126 записей содержат только `store_code="992301"` как store field; иных store/location keys нет.
+- [x] Сверить внешний справочник ТТ `992301`: «Краснодар 2 Дзержинского», адрес ул. им. Дзержинского, 42, код РЦ `237000`.
+- [x] Read-only metadata resolver, привязанный к exact source SHA/count/store-code; unknown values остаются unmapped.
+- [x] Контекст отображается в S24 summary, import journal, Magnit observation detail и confirmed-product observation history.
+- [x] 38 focused Windows Python tests; `node --check ui_v14/app.js`; `git diff --check`; CI run #276 passed.
+- [x] Isolated API на disposable DB copy: health, summary, imports, observation detail, product detail и static assets проверены; HTTP 200.
+- [x] Browser acceptance: Source Trace для observation #180884 показал магазин, адрес, РЦ, точный snapshot SHA/count, ссылки и single-store warning.
+- [x] Production SQLite schema/data не менялись; временная копия проверена (`quick_check=ok`, FK violations=0).

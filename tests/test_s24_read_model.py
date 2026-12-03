@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from s24.schema_v1 import apply_schema, connect
+from s24.store_context_v1 import MAGNIT_SOURCE_SHA256, MAGNIT_SOURCE_RECORD_COUNT
 from s24.read_model_v1 import (
     get_observation,
     get_summary,
@@ -134,6 +135,66 @@ class S24ReadModelTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _insert_reviewed_magnit_store_fixture(self):
+        conn = connect(str(self.db))
+        try:
+            cursor = conn.execute(
+                "INSERT INTO retailer_catalog_imports("
+                "retailer_key,source_file_name,source_sha256,source_size_bytes,source_mtime_utc,"
+                "imported_at_utc,source_record_count,committed_record_count,import_status) "
+                "VALUES('magnit','magnit_products.json',?,?,NULL,?,?,?,'committed')",
+                (MAGNIT_SOURCE_SHA256, 100, "2026-12-03T10:00:00+00:00",
+                 MAGNIT_SOURCE_RECORD_COUNT, MAGNIT_SOURCE_RECORD_COUNT),
+            )
+            import_id = int(cursor.lastrowid)
+            cursor = conn.execute(
+                "INSERT INTO retailer_catalog_products("
+                "retailer_key,external_product_id,first_external_id_type,first_seen_at_utc,last_seen_at_utc) "
+                "VALUES('magnit','mag-store-product-1','string',?,?)",
+                ("2026-12-02T10:00:00+00:00", "2026-12-02T10:00:00+00:00"),
+            )
+            product_id = int(cursor.lastrowid)
+            raw = {"retailer": "magnit", "product_id": "mag-store-product-1", "store_code": "992301", "name": "Товар Магнита"}
+            cursor = conn.execute(
+                "INSERT INTO retailer_product_observations("
+                "import_id,source_record_index,retailer_key,source_retailer_label,catalog_product_id,"
+                "identity_status,source_external_product_id,source_external_id_raw_json,source_external_id_type,"
+                "source_external_id_field,product_name,raw_record_json,created_at_utc) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (import_id, 0, "magnit", "magnit", product_id, "resolved",
+                 "mag-store-product-1", json.dumps("mag-store-product-1"), "string",
+                 "product_id", "Товар Магнита", json.dumps(raw, ensure_ascii=False),
+                 "2026-12-03T10:00:00+00:00"),
+            )
+            observation_id = int(cursor.lastrowid)
+            conn.commit()
+            return product_id, observation_id
+        finally:
+            conn.close()
+
+    def test_summary_and_imports_expose_store_context_for_reviewed_magnit_snapshot(self):
+        self._insert_reviewed_magnit_store_fixture()
+        summary = get_summary(self.db)
+        magnit = next(row for row in summary["retailers"] if row["retailer_key"] == "magnit")
+        self.assertEqual(len(magnit["store_contexts"]), 1)
+        context = magnit["store_contexts"][0]
+        self.assertEqual(context["source_store_code"], "992301")
+        self.assertEqual(context["store_name"], "Краснодар 2 Дзержинского")
+        self.assertEqual(context["source_record_count"], MAGNIT_SOURCE_RECORD_COUNT)
+        imports = list_imports(self.db)
+        magnit_import = next(item for item in imports["items"] if item["retailer_key"] == "magnit")
+        self.assertEqual(magnit_import["store_context"]["regional_center_code"], "237000")
+
+    def test_magnit_observation_and_product_detail_expose_store_context_read_only(self):
+        product_id, observation_id = self._insert_reviewed_magnit_store_fixture()
+        before = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        observation = get_observation(self.db, observation_id)
+        product = get_confirmed_product(self.db, product_id)
+        after = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+        self.assertEqual(observation["store_context"]["source_store_code"], "992301")
+        self.assertEqual(product["observations"][0]["store_context"]["store_name"], "Краснодар 2 Дзержинского")
+        self.assertEqual(product["observations"][0]["raw_record"]["store_code"], "992301")
     def test_summary_aggregates_network_counts_without_merging_identities(self):
         data = get_summary(self.db)
         self.assertTrue(data["available"])

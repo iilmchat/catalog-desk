@@ -12,6 +12,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .store_context_v1 import resolve_store_context, resolve_store_context_for_import
+
 RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka", "magnit")
 RETAILER_TITLES = {
     "auchan": "Ашан",
@@ -127,8 +129,27 @@ def get_summary(database: str | Path) -> dict[str, Any]:
                 """
             ).fetchall()
         }
-        observations = {
-            (str(row["retailer_key"]), str(row["identity_status"])): int(row["records"])
+        store_contexts_by_retailer: dict[str, list[dict[str, Any]]] = {key: [] for key in RETAILERS}
+        import_context_rows = conn.execute(
+            "SELECT import_id,retailer_key,source_file_name,source_sha256,source_record_count,"
+            "committed_record_count,import_status,imported_at_utc "
+            "FROM retailer_catalog_imports ORDER BY import_id DESC"
+        ).fetchall()
+        for import_row in import_context_rows:
+            context = resolve_store_context_for_import(
+                str(import_row["retailer_key"]), str(import_row["source_sha256"]),
+                int(import_row["source_record_count"]), int(import_row["committed_record_count"]),
+                str(import_row["import_status"]),
+            )
+            if context is not None:
+                context.update({
+                    "import_id": int(import_row["import_id"]),
+                    "source_file_name": str(import_row["source_file_name"]),
+                    "imported_at_utc": str(import_row["imported_at_utc"]),
+                })
+                store_contexts_by_retailer[str(import_row["retailer_key"])].append(context)
+
+        observations = {            (str(row["retailer_key"]), str(row["identity_status"])): int(row["records"])
             for row in conn.execute(
                 """
                 SELECT retailer_key, identity_status, COUNT(*) AS records
@@ -207,6 +228,7 @@ def get_summary(database: str | Path) -> dict[str, Any]:
                 "identity_candidates": sum(v for (r, _), v in candidates.items() if r == key),
                 "unverified_candidates": candidates.get((key, "unverified"), 0),
                 "collision_candidates": candidates.get((key, "collision"), 0),
+                "store_contexts": store_contexts_by_retailer.get(key, []),
             })
 
         totals = {
@@ -231,6 +253,17 @@ def get_summary(database: str | Path) -> dict[str, Any]:
             "retailers": retailer_rows,
             "totals": totals,
         }
+
+
+def _attach_store_context(item: dict[str, Any]) -> dict[str, Any] | None:
+    """Attach a verified external store reference to a raw source observation."""
+    raw = item.get("raw_record")
+    store_code = raw.get("store_code") if isinstance(raw, dict) else None
+    return resolve_store_context(
+        item.get("retailer_key"), item.get("source_sha256"), store_code,
+        source_record_count=item.get("source_record_count"),
+        import_status=item.get("import_status"),
+    )
 
 
 def _decode_json(value: str | None) -> Any:
@@ -435,6 +468,7 @@ def get_observation(database: str | Path, observation_id: int) -> dict[str, Any]
         rows = _attach_related(conn, [dict(found)])
         result = rows[0]
         result["raw_record"] = _decode_json(result.pop("raw_record_json"))
+        result["store_context"] = _attach_store_context(result)
         return result
 
 
@@ -459,7 +493,13 @@ def list_imports(database: str | Path, *, limit: int = 50) -> dict[str, Any]:
             """,
             (limit,),
         ).fetchall()
-        return {"available": True, "items": [dict(row) for row in rows]}
+        items = [dict(row) for row in rows]
+        for item in items:
+            item["store_context"] = resolve_store_context_for_import(
+                item["retailer_key"], item["source_sha256"], item["source_record_count"],
+                item["committed_record_count"], item["import_status"],
+            )
+        return {"available": True, "items": items}
 
 
 
@@ -732,6 +772,7 @@ def get_confirmed_product(
         items = _attach_related(conn, [dict(row) for row in observations])
         for item in items:
             item["raw_record"] = _decode_json(item.pop("raw_record_json"))
+            item["store_context"] = _attach_store_context(item)
 
         detail_items: list[dict[str, Any]] = []
         detail_total = 0

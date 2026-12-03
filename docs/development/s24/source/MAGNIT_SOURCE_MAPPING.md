@@ -13,6 +13,16 @@
 - The S24 external identity is the source `product_id`, scoped by `retailer_key=magnit`.
 - `store_code=992301` is preserved as source context. Its geographic coverage, delivery zone, individual branch identity or representativeness for the entire Magnit network has not been independently established. Do not infer nationwide coverage from this snapshot.
 
+## Store context
+
+- The audited JSON contains only the source field `store_code` for store identity: all 21,126 records declare the string value `992301`; no address, city, region, coordinates, branch type or other store metadata is present in the file.
+- The official Magnit trade-point directory identifies ТТ `992301` as `Краснодар 2 Дзержинского` and lists РЦ code `237000`.
+- The Magnit catalog page selected with `shopCode=992301` displays the address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`.
+- This is external reference metadata, not a field copied from the product JSON. S24 exposes it only when retailer key, exact reviewed source SHA-256, 21,126-row import counts and the raw string `store_code` match the approved snapshot.
+- The imported data represents one trade point only. Do not describe it as representative of the entire Magnit chain. No coordinates, opening hours, format or delivery-zone claims are inferred.
+
+References: [Magnit trade-point directory](https://magnit.ru/np/landings/docs/otpusk/shops.pdf); [Magnit catalog page for ТТ 992301](https://magnit.ru/popular/2192114-vse-dorogi-vedut-k-prizam?shopCode=992301).
+
 ## Price fields
 
 - `price` is present in all 21,126 records.

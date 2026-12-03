@@ -1,7 +1,7 @@
 # TODO — Catalog Desk V17, S23 и S24
 
 **Актуальность:** 2026-12-03  
-**Основная ветка:** `main` · последний проверенный merge PR #19: `5db53b17ed2f1179805a04fdec85d771a8178b45`.  
+**Основная ветка:** `main` · последний проверенный merge PR #20: `96b287d1fe6ee8d51b6f4007481f3700853cd914`.  
 **Текущая архитектура:** legacy-модель `chain + SAP + PLU` для Пятёрочки/Перекрёстка; отдельная S24-модель `retailer_key + external_product_id` для семи каталогов.  
 **Единые реестры:** [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · [TODO_KI.md](docs/TODO_KI.md) · [TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
 
@@ -12,7 +12,7 @@
 - V17/S23 foundation объединены в `main` (PR #8–#11); CD-027 закрыта.
 - S24.5 — базовая multi-retailer модель, storage и шесть исходных snapshots — завершена (PR #12).
 - S24.6 — схема v2, отдельный Magnit production import и поддержка семи сетей — реализованы (PR #13–#15).
-- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18 и PR #19 объединены в `main`. Локальная браузерная приёмка S24.8 на товарах трёх сетей завершена 2026-12-03; SHA-256 SQLite и WAL до/после совпали.
+- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18–#20 объединены в `main`. S24.8 и S24.9 прошли локальную браузерную приёмку 2026-12-03. S24.10 реализован в PR #21; локальная API/browser acceptance пройдена 2026-12-03, код проверен CI run #276.
 - На проверенной локальной базе: 7 committed imports, 174 000 confirmed products, 180 884 observations. Это состояние конкретной рабочей базы на дату приёмки, не статическая гарантия для каждой установки.
 
 ## S24.5 — multi-retailer catalog observations
@@ -29,8 +29,8 @@
 - [x] S24 UI: сводка семи сетей, импортный журнал, observation browser/detail, confirmed-product catalog, фильтры, пагинация, карточка с историей и ручное сравнение 2–6 товаров (PR #12 и #16).
 - [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
 - [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
-- [ ] Магнит: дополнить подтверждённое описание источника географическим/магазинным контекстом `store_code=992301`. До этого нельзя считать snapshot репрезентативным для всей сети. Исходные price/category/media semantics описаны в [MAGNIT_SOURCE_MAPPING.md](docs/development/s24/source/MAGNIT_SOURCE_MAPPING.md).
-- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены в PR #20 (ожидает merge). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
+- [x] Magnit S24.10: read-only store context для `store_code=992301` закреплён за точным source SHA/count; имя/адрес/код РЦ отображаются в S24, охват ограничен одной ТТ. Локальная API/browser acceptance пройдена; PR #21 открыт для review.
+- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены, PR #20 объединён в `main` (`96b287d`). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
 - [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
 - [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
 - [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
@@ -60,7 +60,7 @@
 
 ## S24.9 — Dixy detail enrichment stream
 
-**Статус: реализация и локальная приёмка завершены в PR #20** (`feat/s24-9-dixy-detail-enrichment-20261203`); ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+**Статус: реализация и локальная приёмка завершены; PR #20 объединён в `main`** (`96b287d`). Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
 - [x] Read-only аудит `dixy_details.json` / `dixy_products.json`: hash/count, types, duplicates, exact ID join и value-state profile.
 - [x] Отдельные detail-import/detail-observation таблицы через additive S24 schema v2 → v3 migration; исходные catalogue observations не изменяются.
@@ -70,9 +70,21 @@
 - [x] Тесты миграции, idempotency, raw/null/missing preservation, exact joins, FK/quick_check и read model; локальные 33 focused tests и JS syntax прошли.
 - [x] Локальная API/browser acceptance пройдена на enriched и identity-only карточках. Production SQLite не мигрировалась и не импортировалась в рамках PR #20.
 
+## S24.10 — Magnit store context
+
+**Статус:** локальная реализация и приёмка завершены в PR #21; ветка `feat/s24-10-magnit-store-context-20261203`. Спецификация и результаты: [S24_10_MAGNIT_STORE_CONTEXT.md](docs/development/s24/S24_10_MAGNIT_STORE_CONTEXT.md).
+
+- [x] Read-only source audit: 21,126 records, exact SHA-256, every raw `store_code` is string `992301`; no other store/location keys.
+- [x] Verified public mapping: «Краснодар 2 Дзержинского», Краснодар, ул. им. Дзержинского, 42; regional-center code `237000`.
+- [x] Hash/count/type/status-pinned resolver; no mapping for unknown or mismatched source context.
+- [x] Read-only summary, import journal, observation detail and confirmed-product observation history expose store metadata.
+- [x] Windows: 38 focused Python tests; JS syntax and patch whitespace checks passed.
+- [x] Disposable DB copy, isolated API smoke and browser observation-detail acceptance passed; production DB/source snapshots were not modified.
+- [x] GitHub Actions CI run #276 passed for implementation commit `18123a7`.
+
 ## Отложенный технический backlog S23
 
-CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не должны блокировать независимую работу S24.9. Вернуться к ним отдельным техническим спринтом; S24.9 detail-stream pilot завершён.
+CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не блокируют завершённые S24.9/S24.10 и остаются отдельным техническим backlog.
 
 ## Дальнейшие продуктовые направления
 
