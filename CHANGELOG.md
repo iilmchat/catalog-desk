@@ -2,7 +2,7 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
-### S24.10 — Magnit store context (реализация и локальная приёмка завершены; PR #21 открыт для review)
+### S24.10 — Magnit store context (реализация, локальная приёмка и merge PR #21 завершены)
 - Read-only mapping for the reviewed Magnit snapshot identifies source `store_code=992301` as the trade point «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, regional-center code `237000`.
 - Context is bound to the exact reviewed source SHA-256/count and raw string store code; it is reference metadata, not a product field. The snapshot represents one trade point, not the whole Magnit chain.
 - No schema migration or production SQLite write is part of S24.10.
@@ -13,7 +13,8 @@
 - Direct isolated server startup used `Handler` with `DB_PATH` redirected to the disposable copy, bypassing `main()` and migrations. Health, S24 summary, imports, observation detail, confirmed-product detail and static UI routes were verified.
 - API checks: Magnit import #7 is committed with 21,126 rows; store context resolves only for Magnit and exact source code `992301`; the raw source value is preserved. Summary/import/observation/product history routes passed.
 - Browser Source Trace acceptance: observation #180884 / confirmed product #174000 displayed source field/type, store code, name, address, regional-center code, reviewed snapshot SHA/count/date, reference links and explicit single-store scope note.
-- GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`. No production migration/import, source rewrite or image download occurred.
+- GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`; post-merge `main` CI run #279 (`47111037122`) passed on merge commit `235ceba659de8ced0e084201f340ee2b2eef531b`.
+- PR #21 merged on 2026-12-03. No production migration/import, source rewrite or image download occurred.
 
 ### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 merged в main)
 - Добавлена отдельная S24 schema v3 migration с detail-import journal и неизменяемыми detail observations; исходные catalogue observations и price/category tables не переписываются.
