@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+BASE_SCHEMA_VERSION = 2
 LEGACY_RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka")
 RETAILERS = LEGACY_RETAILERS + ("magnit",)
 _RETAILER_CHECK_TABLES = (
@@ -175,6 +176,60 @@ CREATE TABLE IF NOT EXISTS retailer_product_asset_observations (
 );
 """
 
+
+DETAIL_DDL = r"""
+CREATE TABLE IF NOT EXISTS retailer_product_detail_imports (
+    detail_import_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('dixy')),
+    source_file_name TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL CHECK (length(source_sha256)=64 AND source_sha256 NOT GLOB '*[^0-9a-f]*'),
+    source_size_bytes INTEGER CHECK (source_size_bytes IS NULL OR source_size_bytes >= 0),
+    source_mtime_ns INTEGER CHECK (source_mtime_ns IS NULL OR source_mtime_ns >= 0),
+    source_mtime_utc TEXT,
+    imported_at_utc TEXT NOT NULL,
+    source_record_count INTEGER NOT NULL CHECK (source_record_count >= 0),
+    committed_record_count INTEGER NOT NULL DEFAULT 0 CHECK (committed_record_count >= 0),
+    enriched_record_count INTEGER NOT NULL DEFAULT 0 CHECK (enriched_record_count >= 0),
+    identity_only_record_count INTEGER NOT NULL DEFAULT 0 CHECK (identity_only_record_count >= 0),
+    import_status TEXT NOT NULL DEFAULT 'staged' CHECK (import_status IN ('staged','committed','failed')),
+    UNIQUE (retailer_key, source_sha256),
+    UNIQUE (detail_import_id, retailer_key)
+);
+
+CREATE TABLE IF NOT EXISTS retailer_product_detail_observations (
+    detail_observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    detail_import_id INTEGER NOT NULL,
+    source_record_index INTEGER NOT NULL CHECK (source_record_index >= 0),
+    retailer_key TEXT NOT NULL CHECK (retailer_key IN ('dixy')),
+    catalog_product_id INTEGER NOT NULL,
+    source_external_product_id TEXT NOT NULL CHECK (length(source_external_product_id) > 0),
+    source_external_id_type TEXT NOT NULL CHECK (source_external_id_type='string'),
+    source_external_id_raw_json TEXT NOT NULL,
+    source_product_url TEXT NOT NULL,
+    scraped_at_raw TEXT NOT NULL,
+    scraped_at_utc TEXT NOT NULL,
+    scraped_at_status TEXT NOT NULL CHECK (scraped_at_status='valid'),
+    detail_record_state TEXT NOT NULL CHECK (detail_record_state IN ('enriched','identity_only')),
+    raw_record_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    UNIQUE (detail_import_id, source_record_index),
+    FOREIGN KEY (detail_import_id, retailer_key)
+        REFERENCES retailer_product_detail_imports(detail_import_id, retailer_key) ON DELETE RESTRICT,
+    FOREIGN KEY (catalog_product_id, retailer_key)
+        REFERENCES retailer_catalog_products(catalog_product_id, retailer_key) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_retailer_detail_product_time
+    ON retailer_product_detail_observations(catalog_product_id, scraped_at_utc);
+CREATE INDEX IF NOT EXISTS idx_retailer_detail_import_state
+    ON retailer_product_detail_observations(detail_import_id, detail_record_state);
+
+CREATE TRIGGER IF NOT EXISTS trg_retailer_product_detail_source_immutable
+BEFORE UPDATE ON retailer_product_detail_observations
+BEGIN
+    SELECT RAISE(ABORT, 'detail source observations are immutable');
+END;
+"""
 
 
 def _atomic_savepoint(name: str):
@@ -452,7 +507,7 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
         updated = conn.execute(
             "UPDATE retailer_catalog_meta SET meta_value=? "
             "WHERE meta_key='schema_version' AND meta_value='1'",
-            (str(SCHEMA_VERSION),),
+            (str(BASE_SCHEMA_VERSION),),
         )
         if updated.rowcount != 1:
             raise RuntimeError("Could not advance S24 schema marker from v1 to v2")
@@ -492,6 +547,56 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"S24 migration post quick_check failed: {post_quick}")
 
 
+def _execute_ddl_script(conn: sqlite3.Connection, script: str) -> None:
+    statement = ""
+    for line in script.splitlines():
+        statement += line + "\n"
+        if sqlite3.complete_statement(statement):
+            sql = statement.strip()
+            statement = ""
+            if sql:
+                conn.execute(sql)
+    if statement.strip():
+        raise sqlite3.OperationalError("Incomplete S24 DDL statement")
+
+
+def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+    if conn.in_transaction:
+        raise RuntimeError("S24 schema migration requires a connection with no active transaction")
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        marker = conn.execute(
+            "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+        ).fetchone()
+        if marker is None or str(marker[0]) != str(BASE_SCHEMA_VERSION):
+            raise RuntimeError("S24 v2 migration requires schema_version marker exactly equal to '2'")
+
+        _execute_ddl_script(conn, DETAIL_DDL)
+        updated = conn.execute(
+            "UPDATE retailer_catalog_meta SET meta_value=? "
+            "WHERE meta_key='schema_version' AND meta_value=?",
+            (str(SCHEMA_VERSION), str(BASE_SCHEMA_VERSION)),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("Could not advance S24 schema marker from v2 to v3")
+
+        _validate_schema(conn)
+        violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(
+                f"S24 v2->v3 migration produced {len(violations)} foreign-key violation(s)"
+            )
+        quick_check = str(conn.execute("PRAGMA quick_check").fetchone()[0])
+        if quick_check != "ok":
+            raise RuntimeError(f"S24 v2->v3 migration quick_check failed: {quick_check}")
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+
 def apply_schema(conn: sqlite3.Connection) -> bool:
     current = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
@@ -505,6 +610,10 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
 
         if version == 1:
             _migrate_v1_to_v2(conn)
+            _migrate_v2_to_v3(conn)
+            return True
+        if version == BASE_SCHEMA_VERSION:
+            _migrate_v2_to_v3(conn)
             return True
         if version == SCHEMA_VERSION:
             _validate_schema(conn)
@@ -515,8 +624,7 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
             )
         raise RuntimeError(f"Unsupported S24 schema version: {version}")
 
-    # A database with legacy S24 tables but no version marker is not silently
-    # adopted as v2: validation below checks the actual table constraints.
+    # A database with legacy S24 tables but no version marker is not silently adopted.
     for table, required in _required_columns().items():
         if _table_exists(conn, table):
             actual = {
@@ -529,31 +637,23 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
                     f"Pre-existing S24 table {table} is incompatible: missing {sorted(missing)}"
                 )
 
-    conn.execute("SAVEPOINT s24_schema_v2")
+    conn.execute("SAVEPOINT s24_schema_v3")
     try:
-        statement = ""
-        for line in DDL.splitlines():
-            statement += line + "\n"
-            if sqlite3.complete_statement(statement):
-                sql = statement.strip()
-                statement = ""
-                if sql:
-                    conn.execute(sql)
-        if statement.strip():
-            raise sqlite3.OperationalError("Incomplete S24 DDL statement")
-
+        _execute_ddl_script(conn, DDL)
+        _execute_ddl_script(conn, DETAIL_DDL)
         _validate_schema(conn)
         conn.execute(
             "INSERT INTO retailer_catalog_meta(meta_key,meta_value) VALUES('schema_version',?) "
             "ON CONFLICT(meta_key) DO UPDATE SET meta_value=excluded.meta_value",
             (str(SCHEMA_VERSION),),
         )
-        conn.execute("RELEASE SAVEPOINT s24_schema_v2")
+        _validate_schema(conn)
+        conn.execute("RELEASE SAVEPOINT s24_schema_v3")
         return True
     except Exception:
         try:
-            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v2")
-            conn.execute("RELEASE SAVEPOINT s24_schema_v2")
+            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v3")
+            conn.execute("RELEASE SAVEPOINT s24_schema_v3")
         except sqlite3.Error:
             pass
         raise
@@ -601,6 +701,46 @@ def _validate_schema(conn: sqlite3.Connection) -> None:
             raise RuntimeError(
                 f"S24 schema table {table} has incompatible retailer_key CHECK: "
                 f"expected {RETAILERS}, found {actual_retailers}"
+            )
+
+    marker = conn.execute(
+        "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+    ).fetchone()
+    if marker is not None and str(marker[0]) == str(SCHEMA_VERSION):
+        _validate_detail_schema(conn)
+
+
+def _validate_detail_schema(conn: sqlite3.Connection) -> None:
+    required = {
+        "retailer_product_detail_imports": {
+            "detail_import_id", "retailer_key", "source_file_name", "source_sha256",
+            "source_size_bytes", "source_mtime_ns", "source_mtime_utc",
+            "imported_at_utc", "source_record_count", "committed_record_count",
+            "enriched_record_count", "identity_only_record_count", "import_status",
+        },
+        "retailer_product_detail_observations": {
+            "detail_observation_id", "detail_import_id", "source_record_index",
+            "retailer_key", "catalog_product_id", "source_external_product_id",
+            "source_external_id_type", "source_external_id_raw_json", "source_product_url",
+            "scraped_at_raw", "scraped_at_utc", "scraped_at_status",
+            "detail_record_state", "raw_record_json", "created_at_utc",
+        },
+    }
+    missing_tables = set(required) - _existing_tables(conn)
+    if missing_tables:
+        raise RuntimeError(f"S24 detail schema tables are missing: {sorted(missing_tables)}")
+    for table, columns in required.items():
+        actual = {str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')}
+        missing = columns - actual
+        if missing:
+            raise RuntimeError(
+                f"S24 detail schema table {table} has incompatible columns: {sorted(missing)}"
+            )
+    for table in required:
+        retailers = _retailer_check_values(conn, table)
+        if retailers != ("dixy",):
+            raise RuntimeError(
+                f"S24 detail schema table {table} has incompatible retailer CHECK: {retailers}"
             )
 
 def _required_tables() -> set[str]:
