@@ -1,7 +1,7 @@
 # TODO — Catalog Desk V17, S23 и S24
 
 **Актуальность:** 2026-12-03  
-**Основная ветка:** `main` · последний проверенный merge PR #20: `96b287d1fe6ee8d51b6f4007481f3700853cd914`.  
+**Основная ветка:** `main` · последний проверенный merge PR #21: `235ceba659de8ced0e084201f340ee2b2eef531b`.  
 **Текущая архитектура:** legacy-модель `chain + SAP + PLU` для Пятёрочки/Перекрёстка; отдельная S24-модель `retailer_key + external_product_id` для семи каталогов.  
 **Единые реестры:** [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · [TODO_KI.md](docs/TODO_KI.md) · [TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
 
@@ -12,7 +12,7 @@
 - V17/S23 foundation объединены в `main` (PR #8–#11); CD-027 закрыта.
 - S24.5 — базовая multi-retailer модель, storage и шесть исходных snapshots — завершена (PR #12).
 - S24.6 — схема v2, отдельный Magnit production import и поддержка семи сетей — реализованы (PR #13–#15).
-- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18–#20 объединены в `main`. S24.8 и S24.9 прошли локальную браузерную приёмку 2026-12-03. S24.10 реализован в PR #21; локальная API/browser acceptance пройдена 2026-12-03, код проверен CI run #276.
+- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18–#21 объединены в `main`. S24.8–S24.10 прошли локальную браузерную/API-приёмку 2026-12-03. PR #21 объединён 2026-12-03 (`235ceba`); implementation CI #276 и post-merge CI #279 завершились успешно.
 - На проверенной локальной базе: 7 committed imports, 174 000 confirmed products, 180 884 observations. Это состояние конкретной рабочей базы на дату приёмки, не статическая гарантия для каждой установки.
 
 ## S24.5 — multi-retailer catalog observations
@@ -29,7 +29,7 @@
 - [x] S24 UI: сводка семи сетей, импортный журнал, observation browser/detail, confirmed-product catalog, фильтры, пагинация, карточка с историей и ручное сравнение 2–6 товаров (PR #12 и #16).
 - [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
 - [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
-- [x] Magnit S24.10: read-only store context для `store_code=992301` закреплён за точным source SHA/count; имя/адрес/код РЦ отображаются в S24, охват ограничен одной ТТ. Локальная API/browser acceptance пройдена; PR #21 открыт для review.
+- [x] Magnit S24.10: read-only store context для `store_code=992301` закреплён за точным source SHA/count; имя/адрес/код РЦ отображаются в S24, охват ограничен одной ТТ. Локальная API/browser acceptance пройдена; PR #21 объединён в `main` (`235ceba`).
 - [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены, PR #20 объединён в `main` (`96b287d`). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
 - [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
 - [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
