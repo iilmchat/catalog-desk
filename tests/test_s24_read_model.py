@@ -137,7 +137,7 @@ class S24ReadModelTests(unittest.TestCase):
     def test_summary_aggregates_network_counts_without_merging_identities(self):
         data = get_summary(self.db)
         self.assertTrue(data["available"])
-        self.assertEqual(data["schema_version"], 2)
+        self.assertEqual(data["schema_version"], 3)
         self.assertEqual(data["totals"]["observations"], 2)
         self.assertEqual(data["totals"]["confirmed_products"], 1)
         self.assertEqual(data["totals"]["pending_observations"], 1)
