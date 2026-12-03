@@ -2,6 +2,12 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
+### S24.9 — Dixy detail enrichment stream (в работе)
+- Добавлена отдельная S24 schema v3 migration с detail-import journal и неизменяемыми detail observations; исходные catalogue observations и price/category tables не переписываются.
+- Добавлены source validator и disposable-DB pilot: точный string-ID join только с существующими Dixy products, hash/count pinning, import idempotency, FK/quick_check и сравнение legacy/base S24 counts.
+- Read-only product detail model и UI получили отдельную историю Dixy detail observations с provenance и raw JSON; отсутствующие поля не восстанавливаются, основной каталоговый заголовок не заменяется.
+- Production SQLite migration/import не запускались и требуют отдельного backup/preflight/явного разрешения.
+
 ### S24.8 — расширенная карточка подтверждённого товара
 - Карточка раскрывает сведения последнего снимка, provenance импорта, отдельные price/category/asset observations, identity candidates и полный исходный JSON.
 - История каждого наблюдения разворачивается отдельно; исходные значения и статусы показываются без нормализации цены/валюты и без подтверждения URL изображений.
