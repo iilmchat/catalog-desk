@@ -186,6 +186,19 @@
 .s24-meta-table .data-table td{font-size:10px;overflow-wrap:anywhere;word-break:break-word}
 .s24-detail-note{margin:8px 0;color:#7c897f;font-size:10px;line-height:1.55}
 .s24-history-section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.s24-detail-enrichment{margin-top:18px;padding-top:16px;border-top:1px solid #e4ebe1}
+.s24-detail-observation-card{margin:10px 0;border:1px solid #d9e5d7;border-radius:11px;background:#fbfdf9;overflow:hidden}
+.s24-detail-observation-card>summary{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 15px;cursor:pointer;list-style:none;background:#f3f8f0}
+.s24-detail-observation-card>summary::-webkit-details-marker{display:none}
+.s24-detail-observation-card>summary:before{content:"＋";color:#47744d;font-weight:800}
+.s24-detail-observation-card[open]>summary:before{content:"−"}
+.s24-detail-observation-card[open]>summary{border-bottom:1px solid #e2eadf}
+.s24-detail-observation-card>summary:hover{background:#edf5e9}
+.s24-detail-observation-card .s24-observation-content{padding:4px 14px 16px}
+.s24-detail-observation-card .s24-observation-content section{margin-top:13px}
+.s24-detail-observation-card .s24-observation-content h4{margin:0 0 8px;color:#355d3d;font-size:10px}
+.s24-detail-observation-card .s24-detail-data-table{min-width:620px}
+.s24-detail-observation-card .s24-raw-value{max-width:620px}
 .s24-observation-card{margin:10px 0;border:1px solid #dfe8dc;border-radius:11px;background:#fff;overflow:hidden}
 .s24-observation-card>summary{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 15px;cursor:pointer;list-style:none;background:#f8faf6}
 .s24-observation-card>summary::-webkit-details-marker{display:none}
