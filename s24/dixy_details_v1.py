@@ -105,8 +105,8 @@ def validate_dixy_detail_source(
     schema_row = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
     ).fetchone()
-    if schema_row is None or int(schema_row[0]) != SCHEMA_VERSION:
-        raise RuntimeError(f"Dixy detail import requires S24 schema v{SCHEMA_VERSION}")
+    if schema_row is None or int(schema_row[0]) not in {2, SCHEMA_VERSION}:
+        raise RuntimeError("Dixy detail validation requires an installed S24 schema v2 or v3")
 
     product_rows = conn.execute(
         "SELECT catalog_product_id,external_product_id FROM retailer_catalog_products "
@@ -184,6 +184,11 @@ def import_dixy_detail_snapshot(
     source_path = source_path.resolve()
     if not conn.in_transaction:
         raise RuntimeError("Dixy detail import must run inside a caller-owned transaction")
+    schema_row = conn.execute(
+        "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+    ).fetchone()
+    if schema_row is None or int(schema_row[0]) != SCHEMA_VERSION:
+        raise RuntimeError(f"Dixy detail import requires S24 schema v{SCHEMA_VERSION}")
 
     validation = validate_dixy_detail_source(
         source_path, conn, expected_sha256=expected_sha256, expected_count=expected_count
