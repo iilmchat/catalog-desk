@@ -1,6 +1,6 @@
 # S24.10 — Magnit store context
 
-**State:** implementation on `feat/s24-10-magnit-store-context-20261203`; local acceptance pending.
+**State:** implementation and Windows/API/browser acceptance completed 2026-12-03; PR #21 open for review.
 **Base:** `main` at `96b287d1fe6ee8d51b6f4007481f3700853cd914`.
 **Source snapshot:** `magnit_products.json`, 21,126 records, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`.
 
@@ -39,11 +39,20 @@ No coordinates, opening hours, store format, delivery radius or nationwide cover
 
 ## 4. Acceptance
 
-- [ ] Unit tests cover exact source/hash/count/store-code binding and unknown/mismatched values.
-- [ ] Read model exposes the same context from summary/import list and per-observation detail; non-Magnit rows remain unmapped.
-- [ ] Read-only API leaves SQLite bytes unchanged.
-- [ ] UI shows store code, name, address, regional-center code and source references, with an explicit single-store scope note.
-- [ ] Existing raw JSON and catalog product identities remain unchanged.
-- [ ] Windows local tests and browser acceptance pass; CI is green.
+- [x] Unit tests cover exact source/hash/count/store-code binding and unknown/mismatched values.
+- [x] Read model exposes the same context from summary/import list and per-observation detail; non-Magnit rows remain unmapped.
+- [x] Read-only API uses the existing `mode=ro` / `query_only=ON` model; the focused immutability test confirms database bytes remain unchanged during reads.
+- [x] Browser observation detail shows store code, name, address, regional-center code, source references and the explicit single-store scope note.
+- [x] Original raw JSON, source `store_code` value and retailer-scoped product identity remain unchanged.
+- [x] Windows local tests, isolated API smoke and browser acceptance passed; GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`.
 
 See [MAGNIT_SOURCE_MAPPING.md](source/MAGNIT_SOURCE_MAPPING.md) for the audited source mapping.
+
+### Local acceptance record (2026-12-03)
+
+- Focused Windows checks: 3 store-context tests + 19 S24 read-model tests + 16 Magnit pilot regression tests = **38 passed**; `node --check ui_v14/app.js` and `git diff --check` passed.
+- Production SQLite was opened read-only to create an isolated temporary copy using SQLite backup. Source quick check was `ok`, foreign-key violations were 0, and SHA-256 of the production DB/WAL/SHM set was unchanged across copy creation.
+- The isolated server was started directly with `Handler` on port 8769, with `DB_PATH` redirected to the temporary copy; `main()` and migration routines were bypassed. Health, summary, import journal, observation detail, confirmed-product detail, index and app.js returned successfully.
+- API assertions covered Magnit import #7 (21,126 committed rows), store context for code `992301`, non-Magnit isolation, observation #159759/product #152875, and raw source value preservation.
+- Browser acceptance: observation #180884 / confirmed product #174000 displayed the store name, address, regional-center code, source field/type, exact snapshot SHA/count/date, reference links and single-store scope warning.
+- No production migration, import, source rewrite or image download was performed.

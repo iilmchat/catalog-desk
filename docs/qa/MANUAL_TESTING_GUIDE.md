@@ -146,10 +146,13 @@
 
 ## 12. S24.10 Magnit store context
 
-- [ ] Confirm the reviewed import is exactly `magnit_products.json`, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`, 21,126 source and committed rows.
-- [ ] For raw string `store_code="992301"`, UI shows «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, and РЦ `237000`.
-- [ ] UI labels the snapshot as a single-store snapshot and does not imply nationwide Magnit coverage.
-- [ ] Non-Magnit retailers, unrecognized source SHA, wrong store code, non-string code and incomplete import do not receive this resolved reference context.
-- [ ] Summary, import journal and per-observation detail show consistent store metadata and reference links.
-- [ ] `raw_record_json`, product identities, source price/category/asset observations and source SQLite remain unchanged; API is read-only.
-- [ ] No schema migration, store API network lookup or image download occurs at runtime.
+- [x] Confirm the reviewed import is exactly `magnit_products.json`, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`, 21,126 source and committed rows.
+- [x] For raw string `store_code="992301"`, UI shows «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, and РЦ `237000`.
+- [x] UI labels the snapshot as a single-store snapshot and does not imply nationwide Magnit coverage.
+- [x] Non-Magnit retailers, unrecognized source SHA, wrong store code, non-string code and incomplete import do not receive this resolved reference context.
+- [x] Summary, import journal and per-observation detail show consistent store metadata and reference links.
+- [x] `raw_record_json`, product identities, source price/category/asset observations and source SQLite remain unchanged; API is read-only.
+- [x] No schema migration, store API network lookup or image download occurs at runtime.
+
+
+**Acceptance evidence (2026-12-03):** 38 focused Windows tests passed (3 store-context + 19 read-model + 16 Magnit pilot); JS syntax and `git diff --check` passed. The isolated API server used only a disposable SQLite backup. Browser Source Trace for observation #180884 displayed the verified store context and single-store warning. Production SQLite/WAL/SHM and source JSON were not modified. CI run #276 passed for implementation head `18123a7`.
