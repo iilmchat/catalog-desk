@@ -309,12 +309,16 @@ async function loadS24(){
     $('#s24-stat-grid').innerHTML=cards.map((c,i)=>'<div class="stat-card '+(i===0?'stat-primary':'')+'"><div class="stat-label">'+c[1]+'</div><div class="stat-value">'+c[0]+'</div><div class="stat-foot">'+c[2]+'</div></div>').join('');
     const retailers=summary.retailers||[];
     populateS24RetailerFilters(retailers);
-    $('#s24-retailers-body').innerHTML=retailers.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td><code>'+esc(x.retailer_key)+'</code></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>').join('');
+    $('#s24-retailers-body').innerHTML=retailers.map(x=>{
+      const contextLabel=(x.store_contexts||[]).map(s24StoreContextShort).join(' / ');
+      return '<tr><td><strong>'+esc(x.title)+'</strong>'+(contextLabel?'<div class="product-sub">'+esc(contextLabel)+'</div>':'')+'</td><td><code>'+esc(x.retailer_key)+'</code></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>';
+    }).join('');
     const importItems=imports.items||[];
     $('#s24-import-count').textContent=importItems.length+' записей';
     $('#s24-imports-body').innerHTML=importItems.length?importItems.map(x=>{
       const retailer=retailers.find(r=>r.retailer_key===x.retailer_key);
-      return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
+      const contextLabel=s24StoreContextShort(x.store_context);
+      return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+(contextLabel?'<div class="product-sub">'+esc(contextLabel)+'</div>':'')+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
     }).join(''):'<tr><td colspan="7" class="empty-cell">Импортов пока нет.</td></tr>';
     renderS24Observations(listing);
     await loadS24CatalogFacets();
@@ -368,7 +372,7 @@ async function openS24Observation(id){
       '<div><small>CATALOG PRODUCT ID</small><code>'+esc(d.catalog_product_id??'—')+'</code></div>'+
       '<div><small>ИМПОРТ</small><span>'+esc(d.source_file_name||'—')+'</span></div>'+
       '<div><small>НАБЛЮДЕНИЕ</small><span>'+date(d.scraped_at_raw||d.created_at_utc)+'</span></div></div>'+
-      '<div class="s24-link-row">'+links+'</div>'+
+      '<div class="s24-link-row">'+links+'</div>'+renderS24StoreContext(d.store_context)+
       '<h3>Исходные ценовые поля</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>RAW VALUE</th><th>STATE</th><th>SEMANTIC ROLE</th><th>CURRENCY</th></tr></thead><tbody>'+(priceRows||'<tr><td colspan="5">Нет ценовых полей</td></tr>')+'</tbody></table></div>'+
       '<h3>Категории</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>POSITION</th><th>RAW LABEL</th></tr></thead><tbody>'+(categoryRows||'<tr><td colspan="3">Нет категорийных наблюдений</td></tr>')+'</tbody></table></div>'+
       '<h3>Активы</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>CLASSIFICATION</th><th>VERIFICATION</th><th>URL</th></tr></thead><tbody>'+(assetRows||'<tr><td colspan="4">Нет asset observations</td></tr>')+'</tbody></table></div>'+
@@ -495,6 +499,31 @@ function renderS24RawPayload(raw){
   '</tbody></table></div>':'';
  return table+'<details class="s24-json-details"><summary>Показать полный исходный JSON</summary><pre>'+esc(pretty)+'</pre></details>';
 }
+function s24StoreContextShort(context){
+ if(!context)return '';
+ return [context.store_name,context.address,'ТТ '+(context.source_store_code||'')].filter(Boolean).join(' · ');
+}
+function renderS24StoreContext(context){
+ if(!context)return '';
+ const rows=[
+  ['Код торговой точки в источнике',context.source_store_code],
+  ['Исходное поле',context.source_field],
+  ['Тип значения в источнике',context.source_store_code_type],
+  ['Наименование ТТ (справочник)',context.store_name],
+  ['Адрес (справочник)',context.address],
+  ['Код РЦ (справочник)',context.regional_center_code],
+  ['SHA-256 подтверждённого snapshot',context.source_sha256],
+  ['Записей в snapshot',context.source_record_count],
+  ['Справочные сведения проверены',context.reference_checked_on]
+ ];
+ const references=(context.reference_sources||[]).map(source=>{
+  const url=safeUrl(source.url);
+  return url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.label)+' ↗</a>':'';
+ }).filter(Boolean).join('');
+ return '<section class="s24-store-context"><h4>Контекст торговой точки</h4>'+
+  '<p class="s24-detail-note">'+esc(context.scope_note||'')+'</p>'+
+  s24MetaTable(rows)+(references?'<div class="s24-link-row">'+references+'</div>':'')+'</section>';
+}
 function renderS24ObservationDetail(o,index){
  const observationDate=o.scraped_at_raw||o.scraped_at_utc||o.created_at_utc;
  const sourceRows=[
@@ -521,6 +550,7 @@ function renderS24ObservationDetail(o,index){
  ];
  return '<details class="s24-observation-card" '+(index===0?'open':'')+'><summary><span class="s24-observation-summary-main"><strong>Наблюдение #'+num(o.observation_id)+'</strong><span>'+esc(date(observationDate))+'</span></span><span class="s24-observation-summary-meta"><span>'+esc(o.source_file_name||'Источник не указан')+'</span><span>'+num(o.price_fields?.length||0)+' ценовых полей</span><span>'+num(o.categories?.length||0)+' категорий</span><span>'+num(o.assets?.length||0)+' активов</span></span></summary>'+
   '<div class="s24-observation-content">'+
+   renderS24StoreContext(o.store_context)+
    '<section><h4>Идентичность и исходные временные отметки</h4>'+s24MetaTable(sourceRows)+'</section>'+
    '<section><h4>Происхождение импорта</h4>'+s24MetaTable(importRows)+'</section>'+
    '<section><h4>Ценовые поля источника ('+num(o.price_fields?.length||0)+')</h4>'+renderS24PriceDetails(o.price_fields)+'</section>'+

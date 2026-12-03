@@ -2,7 +2,12 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
-### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 ожидает merge)
+### S24.10 — Magnit store context (реализация начата)
+- Read-only mapping for the reviewed Magnit snapshot identifies source `store_code=992301` as the trade point «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, regional-center code `237000`.
+- Context is bound to the exact reviewed source SHA-256/count and raw string store code; it is reference metadata, not a product field. The snapshot represents one trade point, not the whole Magnit chain.
+- No schema migration or production SQLite write is part of S24.10.
+
+### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 merged в main)
 - Добавлена отдельная S24 schema v3 migration с detail-import journal и неизменяемыми detail observations; исходные catalogue observations и price/category tables не переписываются.
 - Добавлены source validator и disposable-DB pilot: точный string-ID join только с существующими Dixy products, hash/count pinning, import idempotency, FK/quick_check и сравнение legacy/base S24 counts.
 - Read-only product detail model и UI получили отдельную историю Dixy detail observations с provenance и raw JSON; отсутствующие поля не восстанавливаются, основной каталоговый заголовок не заменяется.

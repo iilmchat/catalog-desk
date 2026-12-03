@@ -139,7 +139,17 @@
 
 **Результаты и примеры:** [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](../development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Production SQLite schema migration/import не выполнялись.
 
-## 12. Дефект найден
+## 13. Дефект найден
 
 Записать `CD-XXX` в [KNOWN_ISSUES.md](../KNOWN_ISSUES.md), статус `Open`,
 ссылка на шаг в [TODO_SPRINTS.md](../TODO_SPRINTS.md), приложить файл/шаг воспроизведения.
+
+## 12. S24.10 Magnit store context
+
+- [ ] Confirm the reviewed import is exactly `magnit_products.json`, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`, 21,126 source and committed rows.
+- [ ] For raw string `store_code="992301"`, UI shows «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, and РЦ `237000`.
+- [ ] UI labels the snapshot as a single-store snapshot and does not imply nationwide Magnit coverage.
+- [ ] Non-Magnit retailers, unrecognized source SHA, wrong store code, non-string code and incomplete import do not receive this resolved reference context.
+- [ ] Summary, import journal and per-observation detail show consistent store metadata and reference links.
+- [ ] `raw_record_json`, product identities, source price/category/asset observations and source SQLite remain unchanged; API is read-only.
+- [ ] No schema migration, store API network lookup or image download occurs at runtime.

@@ -29,8 +29,8 @@
 - [x] S24 UI: сводка семи сетей, импортный журнал, observation browser/detail, confirmed-product catalog, фильтры, пагинация, карточка с историей и ручное сравнение 2–6 товаров (PR #12 и #16).
 - [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
 - [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
-- [ ] Магнит: дополнить подтверждённое описание источника географическим/магазинным контекстом `store_code=992301`. До этого нельзя считать snapshot репрезентативным для всей сети. Исходные price/category/media semantics описаны в [MAGNIT_SOURCE_MAPPING.md](docs/development/s24/source/MAGNIT_SOURCE_MAPPING.md).
-- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены в PR #20 (ожидает merge). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
+- [~] Магнит S24.10: store context для `store_code=992301` добавляется как read-only snapshot metadata на основе подтверждённых внешних справочников; UI должен явно ограничивать охват одной ТТ, не всей сети. Ветка `feat/s24-10-magnit-store-context-20261203`.
+- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены, PR #20 объединён в `main` (`96b287d`). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
 - [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
 - [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
 - [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
