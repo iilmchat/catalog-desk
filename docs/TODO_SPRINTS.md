@@ -3,7 +3,7 @@
 **Дата актуализации:** 2026-12-03
 **Master-план:** [TODO.md](../TODO.md)
 **Проблемы:** [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.8 завершены для семи источников; S24.9 (Dixy detail enrichment) — в работе. Расширение источников остаётся отдельным backlog.
+**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.8 завершены для семи источников; S24.9 (Dixy detail enrichment) реализован и принят локально в PR #20, ожидает merge. Расширение источников остаётся отдельным backlog.
 
 Каждый шаг: тесты зелёные, `CHANGELOG.md` обновлён, отдельный коммит.
 Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; отчёты S23 — `development/reports/s23/`; S24 acceptance — `development/s24/`.
@@ -111,19 +111,21 @@
 
 ## S24.9 — Dixy detail enrichment stream
 
-**Статус:** source audit завершён; реализация в `feat/s24-9-dixy-detail-enrichment-20261203`. Полная спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+**Статус:** реализация и локальная приёмка завершены 2026-12-03 в PR #20; ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Полная спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
-| Показатель | Аудит |
+| Показатель | Результат |
 | :--- | ---: |
 | Detail source rows | 8,427 |
-| Unique non-empty string product IDs | 8,427 |
-| Exact matches in Dixy confirmed catalogue | 8,427 |
+| Exact matches to existing Dixy confirmed products | 8,427 |
 | Duplicate/unmatched IDs | 0 |
-| Rows with additional detail fields | 1,345 |
-| Identity/URL/timestamp-only rows | 7,082 |
+| Enriched detail records | 1,345 |
+| Identity/URL/timestamp-only records | 7,082 |
+| Focused local Python tests | 33 passed |
+| Local disposable pilot | PASS |
+| Browser acceptance | PASS (Colgate, Fairy, identity-only Hinkali) |
 
-- [x] Закрепить source hash, count, field types/states и exact join profile; SQLite не открывать.
-- [ ] Additive S24 schema v2 → v3 для отдельного detail import journal и immutable detail observations.
-- [ ] Disposable-DB pilot с идемпотентным импортом, FK/quick_check и legacy fingerprint.
-- [ ] Read-only API/UI detail history с provenance и raw JSON; без перезаписи catalogue observations.
-- [ ] Локальная приёмка; production migration/import не входят в PR.
+- [x] Закрепить source hash, count, field types/states и exact join profile.
+- [x] Additive S24 schema v2 → v3 для отдельного detail import journal и immutable detail observations.
+- [x] Disposable-DB pilot: migration only on copy, first import + repeat no-op, FK=0, `quick_check=ok`, legacy fingerprint unchanged, source DB/WAL and source JSON unchanged.
+- [x] Read-only API/UI detail history с provenance и raw JSON; без перезаписи catalogue observations.
+- [x] Локальная приёмка API и браузера на enriched и identity-only товарах; production migration/import не выполнялись.

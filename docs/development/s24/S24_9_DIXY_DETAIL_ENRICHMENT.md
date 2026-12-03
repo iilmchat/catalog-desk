@@ -1,6 +1,6 @@
 # S24.9 — Dixy detail enrichment stream
 
-**State:** implementation in progress on `feat/s24-9-dixy-detail-enrichment-20261203`  
+**State:** implementation and local acceptance completed 2026-12-03 on `feat/s24-9-dixy-detail-enrichment-20261203`; PR #20 awaits review/merge. Acceptance report: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md).  
 **Source audit:** user-run read-only audit, 2026-12-03  
 **Main baseline:** `5db53b17ed2f1179805a04fdec85d771a8178b45` (PR #19 merged)
 
@@ -64,3 +64,9 @@ There are 19 IDs where detail `name` differs byte-for-byte from the catalogue na
 6. Update `TODO.md`, `docs/TODO_SPRINTS.md`, `docs/KNOWN_ISSUES.md` where applicable, `CHANGELOG.md` and S24 documentation in the same PR.
 
 **Out of scope:** production SQLite migration/import, changing the existing Dixy catalogue observations, creating new confirmed products, identity promotion, semantic price normalization, external network access, image verification, new retailer adapters, or changes to the legacy chain/SAP/PLU model. Any production migration/import requires a separately reviewed backup, preflight and explicit authorization.
+
+## 6. Local acceptance result (2026-12-03)
+
+Implementation tests, disposable pilot and local browser acceptance passed. See [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md) for exact test counts, pilot results and the manually checked product IDs.
+
+Production database migration/import remains explicitly out of scope and was not performed.

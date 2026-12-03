@@ -30,7 +30,7 @@
 - [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
 - [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
 - [ ] Магнит: дополнить подтверждённое описание источника географическим/магазинным контекстом `store_code=992301`. До этого нельзя считать snapshot репрезентативным для всей сети. Исходные price/category/media semantics описаны в [MAGNIT_SOURCE_MAPPING.md](docs/development/s24/source/MAGNIT_SOURCE_MAPPING.md).
-- [~] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог. Аудит текущего `dixy_details.json`: 8 427 уникальных строковых ID, точное совпадение 8 427/8 427 IDs с подтверждённым Dixy-каталогом; дополнительные поля есть в 1 345 записях, ещё 7 082 содержат только ID/URL/время. SHA-256 details: `f9eaed39ecc91eb3dadd2ee203bfa5482b4f52dba5d00355bbb7c923509a85ab`.
+- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены в PR #20 (ожидает merge). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
 - [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
 - [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
 - [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
@@ -60,19 +60,19 @@
 
 ## S24.9 — Dixy detail enrichment stream
 
-**Статус: источник проверен; реализация начата** в `feat/s24-9-dixy-detail-enrichment-20261203`. Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+**Статус: реализация и локальная приёмка завершены в PR #20** (`feat/s24-9-dixy-detail-enrichment-20261203`); ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
-- [x] Read-only аудит текущих `dixy_details.json` и `dixy_products.json`: hash/count, types, duplicates, exact ID join и value-state profile.
-- [ ] Добавить отдельные detail-import/detail-observation таблицы через additive S24 schema v2 → v3 migration; не изменять исходные catalogue observations.
-- [ ] Пилотировать импорт 8 427 detail records только в disposable DB copy; целевые counts: 1 345 enriched и 7 082 identity-only.
-- [ ] Сохранять независимые source hash, import provenance, timestamps, row index и полный raw JSON; точный string ID join без coercion.
-- [ ] Добавить read-only detail history в карточку Dixy; не заменять catalogue name и не нормализовать сырые значения.
-- [ ] Тесты idempotency, raw/null/missing preservation, exact joins, migration/FK/quick_check и read-only UI.
-- [ ] Локальная браузерная приёмка; production SQLite не мигрировать и не импортировать в рамках этого PR.
+- [x] Read-only аудит `dixy_details.json` / `dixy_products.json`: hash/count, types, duplicates, exact ID join и value-state profile.
+- [x] Отдельные detail-import/detail-observation таблицы через additive S24 schema v2 → v3 migration; исходные catalogue observations не изменяются.
+- [x] Пилотный импорт 8 427 detail records только в disposable DB copy: 1 345 enriched и 7 082 identity-only.
+- [x] Независимые source hash, import provenance, timestamps, row index, полный raw JSON и exact string ID join без coercion.
+- [x] Read-only detail history в карточке Dixy; catalogue name не заменяется, raw значения не нормализуются.
+- [x] Тесты миграции, idempotency, raw/null/missing preservation, exact joins, FK/quick_check и read model; локальные 33 focused tests и JS syntax прошли.
+- [x] Локальная API/browser acceptance пройдена на enriched и identity-only карточках. Production SQLite не мигрировалась и не импортировалась в рамках PR #20.
 
 ## Отложенный технический backlog S23
 
-CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не должны блокировать независимую работу S24.9. Вернуться к ним отдельным техническим спринтом после detail-stream pilot.
+CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не должны блокировать независимую работу S24.9. Вернуться к ним отдельным техническим спринтом; S24.9 detail-stream pilot завершён.
 
 ## Дальнейшие продуктовые направления
 
