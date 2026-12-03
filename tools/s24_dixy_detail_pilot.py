@@ -261,8 +261,14 @@ def run_pilot(
 
         if total_rows != expected_source_count:
             raise RuntimeError(f"Expected {expected_source_count} detail rows, found {total_rows}")
-        if rows_by_state != {"enriched": 1345, "identity_only": 7082}:
-            raise RuntimeError(f"Unexpected detail record states: {rows_by_state}")
+        expected_states = {
+            "enriched": int(source_schema["enriched_record_count"]),
+            "identity_only": int(source_schema["identity_only_record_count"]),
+        }
+        if rows_by_state != expected_states:
+            raise RuntimeError(
+                f"Unexpected detail record states: expected {expected_states}, found {rows_by_state}"
+            )
         if distinct_products != expected_source_count:
             raise RuntimeError(f"Expected {expected_source_count} distinct products, found {distinct_products}")
         if base_after != baseline_s24:
@@ -316,10 +322,6 @@ def run_pilot(
         "sqlite_quick_check": quick_check,
         "elapsed_seconds": round(time.monotonic() - started, 3),
     }
-    report_out.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
     report["report_path"] = str(report_out)
     report["pilot_passed"] = all((
         report["source_database_unchanged"],
@@ -329,6 +331,10 @@ def run_pilot(
         report["foreign_key_violations"] == 0,
         report["sqlite_quick_check"] == "ok",
     ))
+    report_out.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     if not report["pilot_passed"]:
         raise RuntimeError("Dixy detail pilot acceptance checks failed")
     return report
