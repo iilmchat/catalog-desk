@@ -2,6 +2,19 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
+### S24.9 — Dixy detail enrichment stream (реализация и локальная приёмка завершены; PR #20 ожидает merge)
+- Добавлена отдельная S24 schema v3 migration с detail-import journal и неизменяемыми detail observations; исходные catalogue observations и price/category tables не переписываются.
+- Добавлены source validator и disposable-DB pilot: точный string-ID join только с существующими Dixy products, hash/count pinning, import idempotency, FK/quick_check и сравнение legacy/base S24 counts.
+- Read-only product detail model и UI получили отдельную историю Dixy detail observations с provenance и raw JSON; отсутствующие поля не восстанавливаются, основной каталоговый заголовок не заменяется.
+- Production SQLite migration/import не запускались и требуют отдельного backup/preflight/явного разрешения.
+
+### Verified (local acceptance, 2026-12-03)
+- Windows focused checks: 4 schema migration tests + 12 Dixy detail tests + 17 S24 read-model tests = 33 passed; `node --check ui_v14/app.js` passed.
+- Disposable pilot: 8,427 detail observations; 1,345 enriched; 7,082 identity-only; all 8,427 IDs matched existing Dixy confirmed products; repeat import was a no-op; FK=0; `quick_check=ok`; legacy fingerprint unchanged; source SQLite/WAL and source JSON unchanged.
+- Direct local acceptance server used only the disposable schema-v3 DB (not the working production DB); API health, S24 summary, enriched and identity-only product detail routes and static UI returned successfully.
+- Browser acceptance: Colgate `2000582932` and Fairy `2000591971` showed source fields/provenance/raw JSON separately from catalogue history; Hinkali `2000071441` remained explicitly `identity_only`. Catalogue titles were not replaced; raw HTML entity strings remained escaped text.
+- GitHub Actions run #267 passed for implementation head `63a04ec64d77a55200ad1fee12158935db26d1fe`. Documentation acceptance update is recorded in this PR; its resulting CI run must pass before merge.
+
 ### S24.8 — расширенная карточка подтверждённого товара
 - Карточка раскрывает сведения последнего снимка, provenance импорта, отдельные price/category/asset observations, identity candidates и полный исходный JSON.
 - История каждого наблюдения разворачивается отдельно; исходные значения и статусы показываются без нормализации цены/валюты и без подтверждения URL изображений.

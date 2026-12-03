@@ -10,7 +10,7 @@ The working S24 database accepted on 2026-12-02 contains seven committed imports
 
 - `s24/read_model_v1.py` is the UI query layer for S24 tables.
 - Connections use SQLite URI `mode=ro` and `PRAGMA query_only=ON`.
-- The read model checks that all nine S24 tables exist and supports schema v1/v2 for controlled migration compatibility. Current S24 storage/import baseline is schema v2.
+- The read model checks the nine base S24 tables and supports schema v1/v2/v3. Schema v3 adds the independent Dixy detail-import and detail-observation tables; schema v1/v2 catalog reads remain supported. The production catalogue baseline remains schema v2 until a separately approved migration.
 - No S24 route imports JSON, downloads images, resolves identity candidates, changes source observations or enqueues enrichment.
 - S24 comparison is a caller-selected view only; it never confirms that products from different retailers are the same item.
 - The HTTP routes are GET-only:
@@ -28,7 +28,7 @@ The working S24 database accepted on 2026-12-02 contains seven committed imports
 
 1. **S24 summary:** seven retailer rows; confirmed products, observations, identity states, price/category/asset counts and candidate totals.
 2. **Confirmed-product catalogue:** one row per retailer-scoped confirmed identity; retailer options come from S24 summary; category/brand options come from bounded live facets for the selected retailer; search, exact brand filter, category filter, sorting by recent/name/brand/ID/observation count and page size 25/50/100.
-3. **Expanded product detail:** retailer-scoped product identity and last-observation fields (brand, UOM, source category slug/ID and links); per-observation source/import provenance (external-ID evidence, timestamps, filename/hash/import status and row index); separate raw price fields and their stored parse/quality/semantic/currency metadata; category observations; asset URLs with classification and verification status; identity candidates; field-by-field source payload and expandable full raw JSON. Each observation is independently collapsible. Values are rendered as stored and are not normalized or promoted to inferred facts.
+3. **Expanded product detail:** retailer-scoped product identity and last-observation fields (brand, UOM, source category slug/ID and links); per-observation source/import provenance (external-ID evidence, timestamps, filename/hash/import status and row index); separate raw price fields and their stored parse/quality/semantic/currency metadata; category observations; asset URLs with classification and verification status; identity candidates; field-by-field source payload and expandable full raw JSON. Each observation is independently collapsible. Values are rendered as stored and are not normalized or promoted to inferred facts. Under schema v3, Dixy products may also expose a separate detail-enrichment history with its own import provenance, raw fields and scrape timestamps. Identity-only detail rows are labelled as such and are not counted as enriched.
 4. **Manual comparison:** side-by-side view for 2–6 manually selected products. The response explicitly reports `cross_retailer_identity_confirmed=false`.
 5. **Observation browser:** retailer, identity-status and candidate-status filters, text search and pagination. Pending observations remain separate from confirmed products.
 6. **Observation detail:** raw source JSON, import metadata, raw price values, category observations, asset classifications and identity candidates.
@@ -53,11 +53,13 @@ The catalogue read model clamps `page_size` to 10–100. A smaller requested val
 - Magnit is a separately reviewed snapshot and is imported via the dedicated guarded workflow documented in [S24_MAGNIT_ONLY_PRODUCTION_IMPORT.md](S24_MAGNIT_ONLY_PRODUCTION_IMPORT.md). The source mapping records `store_code=992301`; geographic/store coverage is not inferred from that code.
 - Verny and Tvoydom are not part of the current seven-source baseline.
 - The later Pyaterochka file with 7,134 records differs from the imported 5,643-record baseline and requires separate review before any import.
-- `dixy_details.json` is a detail stream, not an eighth catalog source.
+- `dixy_details.json` is a detail stream, not an eighth catalog source. The audited snapshot contains 8,427 unique string IDs with exact matches to the Dixy catalogue; only 1,345 rows have additional detail fields and 7,082 are identity/URL/timestamp-only. Its storage is separate from catalogue observations and it never creates products. The source snapshot is pinned in [S24_9_DIXY_DETAIL_ENRICHMENT.md](S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
 ## Tests and acceptance
 
 - Focused read-model tests: `python -m unittest tests.test_s24_read_model -v`.
+- Dixy detail validation/import/migration tests: `python -m unittest tests.test_s24_dixy_details tests.test_s24_schema_migration -v`.
+- Disposable Dixy pilot CLI: `python tools/s24_dixy_detail_pilot.py --source-db <existing-sqlite> --detail-json <dixy_details.json> --out-dir <new-empty-directory>`. The source DB is opened read-only and all migration/import writes target only the disposable copy.
 - Full repository suite: `python -m unittest discover -s tests -p "test_*.py" -v`.
 - Manual acceptance checklist: [MANUAL_TESTING_GUIDE.md](../../qa/MANUAL_TESTING_GUIDE.md), section 8.
 - Local browser/API acceptance: [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).

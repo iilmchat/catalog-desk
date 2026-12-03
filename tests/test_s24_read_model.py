@@ -137,7 +137,7 @@ class S24ReadModelTests(unittest.TestCase):
     def test_summary_aggregates_network_counts_without_merging_identities(self):
         data = get_summary(self.db)
         self.assertTrue(data["available"])
-        self.assertEqual(data["schema_version"], 2)
+        self.assertEqual(data["schema_version"], 3)
         self.assertEqual(data["totals"]["observations"], 2)
         self.assertEqual(data["totals"]["confirmed_products"], 1)
         self.assertEqual(data["totals"]["pending_observations"], 1)
@@ -249,6 +249,101 @@ class S24ReadModelTests(unittest.TestCase):
         self.assertEqual(observation["assets"][0]["asset_url"], "https://cdn.example/image.jpg")
         self.assertEqual(observation["assets"][0]["verification_status"], "unverified")
         self.assertEqual(observation["raw_record"]["features"]["flavor"], "ваниль")
+
+    def test_confirmed_product_includes_dixy_detail_history_read_only(self):
+        product_id = self.conn_product_id()
+        conn = connect(str(self.db))
+        try:
+            conn.execute(
+                """
+                INSERT INTO retailer_product_detail_imports(
+                    retailer_key,source_file_name,source_sha256,source_size_bytes,
+                    source_mtime_ns,source_mtime_utc,imported_at_utc,source_record_count,
+                    committed_record_count,enriched_record_count,identity_only_record_count,
+                    import_status
+                ) VALUES('dixy','dixy_details.json',?,?,1,?,?,1,1,1,0,'committed')
+                """,
+                ("c" * 64, 100, "2026-12-02T12:00:00+00:00",
+                 "2026-12-03T00:00:00+00:00"),
+            )
+            detail_import_id = conn.execute(
+                "SELECT detail_import_id FROM retailer_product_detail_imports "
+                "WHERE source_sha256=?", ("c" * 64,)
+            ).fetchone()[0]
+            raw = {
+                "retailer": "dixy",
+                "product_id": "2000538475",
+                "url": "https://dixy.ru/product/example/",
+                "scraped_at": "2026-12-02T12:00:00+00:00",
+                "name": "Зефир &amp; мармелад",
+                "description": "Подробное описание из detail stream",
+                "price": None,
+                "price_currency": "RUB",
+            }
+            conn.execute(
+                """
+                INSERT INTO retailer_product_detail_observations(
+                    detail_import_id,source_record_index,retailer_key,catalog_product_id,
+                    source_external_product_id,source_external_id_type,
+                    source_external_id_raw_json,source_product_url,scraped_at_raw,
+                    scraped_at_utc,scraped_at_status,detail_record_state,raw_record_json,
+                    created_at_utc
+                ) VALUES(?,0,'dixy',?,'2000538475','string',?,?,?,
+                         '2026-12-02T12:00:00.000000+00:00','valid','enriched',?,
+                         '2026-12-03T00:00:00+00:00')
+                """,
+                (
+                    detail_import_id, product_id, '"2000538475"',
+                    raw["url"], raw["scraped_at"],
+                    json.dumps(raw, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        before = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        data = get_confirmed_product(self.db, product_id)
+        after = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+        self.assertTrue(data["detail_stream_available"])
+        self.assertEqual(data["detail_observations_total"], 1)
+        self.assertEqual(len(data["detail_observations"]), 1)
+        detail = data["detail_observations"][0]
+        self.assertEqual(detail["detail_record_state"], "enriched")
+        self.assertEqual(detail["source_file_name"], "dixy_details.json")
+        self.assertEqual(detail["source_sha256"], "c" * 64)
+        self.assertEqual(detail["raw_record"]["price"], None)
+        self.assertEqual(detail["raw_record"]["name"], "Зефир &amp; мармелад")
+
+    def conn_product_id(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return int(conn.execute(
+                "SELECT catalog_product_id FROM retailer_catalog_products "
+                "WHERE retailer_key='dixy' LIMIT 1"
+            ).fetchone()[0])
+        finally:
+            conn.close()
+
+    def test_schema_v2_read_model_remains_available_without_detail_tables(self):
+        conn = connect(str(self.db))
+        try:
+            conn.execute("DROP TABLE retailer_product_detail_observations")
+            conn.execute("DROP TABLE retailer_product_detail_imports")
+            conn.execute(
+                "UPDATE retailer_catalog_meta SET meta_value='2' WHERE meta_key='schema_version'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        product_id = self.conn_product_id()
+        data = get_confirmed_product(self.db, product_id)
+        self.assertTrue(data["available"])
+        self.assertFalse(data["detail_stream_available"])
+        self.assertEqual(data["detail_observations"], [])
+        self.assertEqual(data["detail_observations_total"], 0)
 
     def test_manual_comparison_keeps_cross_retailer_identity_unconfirmed(self):
         conn = sqlite3.connect(self.db)

@@ -1,7 +1,7 @@
 # TODO — Catalog Desk V17, S23 и S24
 
-**Актуальность:** 2026-12-02  
-**Основная ветка:** `main` · последний проверенный merge PR #18: `aa71d82b1199c103e4cc92333ab4769b5fcff527`.  
+**Актуальность:** 2026-12-03  
+**Основная ветка:** `main` · последний проверенный merge PR #19: `5db53b17ed2f1179805a04fdec85d771a8178b45`.  
 **Текущая архитектура:** legacy-модель `chain + SAP + PLU` для Пятёрочки/Перекрёстка; отдельная S24-модель `retailer_key + external_product_id` для семи каталогов.  
 **Единые реестры:** [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · [TODO_KI.md](docs/TODO_KI.md) · [TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
 
@@ -12,7 +12,7 @@
 - V17/S23 foundation объединены в `main` (PR #8–#11); CD-027 закрыта.
 - S24.5 — базовая multi-retailer модель, storage и шесть исходных snapshots — завершена (PR #12).
 - S24.6 — схема v2, отдельный Magnit production import и поддержка семи сетей — реализованы (PR #13–#15).
-- PR #16 добавил базовый read-only каталог подтверждённых товаров, карточку с историей и ручное сравнение; PR #18 (S24.7) добавил рабочую фильтрацию каталога для семи сетей. PR #18 объединён в `main`; локальная приёмка на рабочей SQLite завершена 2026-12-02.
+- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18 и PR #19 объединены в `main`. Локальная браузерная приёмка S24.8 на товарах трёх сетей завершена 2026-12-03; SHA-256 SQLite и WAL до/после совпали.
 - На проверенной локальной базе: 7 committed imports, 174 000 confirmed products, 180 884 observations. Это состояние конкретной рабочей базы на дату приёмки, не статическая гарантия для каждой установки.
 
 ## S24.5 — multi-retailer catalog observations
@@ -30,7 +30,7 @@
 - [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
 - [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
 - [ ] Магнит: дополнить подтверждённое описание источника географическим/магазинным контекстом `store_code=992301`. До этого нельзя считать snapshot репрезентативным для всей сети. Исходные price/category/media semantics описаны в [MAGNIT_SOURCE_MAPPING.md](docs/development/s24/source/MAGNIT_SOURCE_MAPPING.md).
-- [ ] Dixy details: подключить `dixy_details.json` как detail-enrichment stream с безопасным join по совпадающему product ID; не импортировать как восьмой каталог. Ранее проверенный профиль: 700/700 ID присутствуют в каталоге; rich fields доступны для 134/134 совпавших ID.
+- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены в PR #20 (ожидает merge). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
 - [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
 - [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
 - [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
@@ -49,19 +49,30 @@
 
 ## S24.8 — расширенная карточка подтверждённого товара
 
-**Статус: в работе** в ветке `feat/s24-8-expanded-product-detail-20261202`, основанной на актуальном `main`.
+**Статус: завершено, PR #19 объединён в `main` (merge `5db53b1`).** Локальная приёмка 2026-12-03: 15 read-model tests, JS syntax, браузерные карточки Auchan/Dixy/Magnit и проверка неизменности DB/WAL SHA-256.
 
-- [ ] Расширить обзор товара: сохранённая retailer-scoped идентичность, бренд, UOM, category slug/ID, даты первого/последнего появления и доступные ссылки источника.
-- [ ] Показывать полную provenance каждого наблюдения: идентификаторы, source ID field/type, scraped timestamps/status, import ID/status, source filename/hash, imported time и source row index.
-- [ ] Раскрывать отдельные ценовые поля с их исходными значениями, value state, parse status, quality, semantic role и currency status.
-- [ ] Показывать категорийные наблюдения, assets/URL classification/verification и identity candidates с исходным источником.
-- [ ] Добавить просмотр полей и полного raw JSON каждого наблюдения с безопасным HTML escaping.
-- [ ] Сохранять все ограничения: read-only GET, без загрузки URL/фото, без нормализации валюты/цены, без автоматического identity matching и без изменений схемы/импортов.
-- [ ] Добавить тесты provenance/detail response и пройти локальную браузерную приёмку на товарах разных сетей.
+- [x] Обзор сохранённой retailer-scoped идентичности и последнего снимка источника.
+- [x] Полная provenance наблюдений: external ID, тип/поле, scrape timestamps/status, import ID/status, filename/hash, время импорта и source row index.
+- [x] Отдельные исходные price fields и сохранённые parse/quality/semantic/currency metadata.
+- [x] Категорийные наблюдения, assets/classification/verification и identity candidates.
+- [x] Таблица полей и полный raw JSON с безопасным escaping.
+- [x] Тесты, CI и локальная браузерная приёмка на товарах трёх сетей; SQLite/WAL не изменились.
+
+## S24.9 — Dixy detail enrichment stream
+
+**Статус: реализация и локальная приёмка завершены в PR #20** (`feat/s24-9-dixy-detail-enrichment-20261203`); ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+
+- [x] Read-only аудит `dixy_details.json` / `dixy_products.json`: hash/count, types, duplicates, exact ID join и value-state profile.
+- [x] Отдельные detail-import/detail-observation таблицы через additive S24 schema v2 → v3 migration; исходные catalogue observations не изменяются.
+- [x] Пилотный импорт 8 427 detail records только в disposable DB copy: 1 345 enriched и 7 082 identity-only.
+- [x] Независимые source hash, import provenance, timestamps, row index, полный raw JSON и exact string ID join без coercion.
+- [x] Read-only detail history в карточке Dixy; catalogue name не заменяется, raw значения не нормализуются.
+- [x] Тесты миграции, idempotency, raw/null/missing preservation, exact joins, FK/quick_check и read model; локальные 33 focused tests и JS syntax прошли.
+- [x] Локальная API/browser acceptance пройдена на enriched и identity-only карточках. Production SQLite не мигрировалась и не импортировалась в рамках PR #20.
 
 ## Отложенный технический backlog S23
 
-CD-024 и CD-025 остаются открытыми P1-задачами, но не блокируют работу над S24 UI. После S24.7/S24.8 вернуться к DOM-фикстурам Перекрёстка, видимым/свёрнутым секциям и дополнительным полевым regression cases.
+CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не должны блокировать независимую работу S24.9. Вернуться к ним отдельным техническим спринтом; S24.9 detail-stream pilot завершён.
 
 ## Дальнейшие продуктовые направления
 

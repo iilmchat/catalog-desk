@@ -1,9 +1,9 @@
 # TODO_SPRINTS — исторические этапы V15–V17 и текущие S23/S24
 
-**Дата актуализации:** 2026-12-02
+**Дата актуализации:** 2026-12-03
 **Master-план:** [TODO.md](../TODO.md)
 **Проблемы:** [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 отложены как follow-up. S24.5/S24.6/S24.7 — реализованы для семи источников; S24.8 (расширенная карточка товара) выполняется. Расширение источников и Dixy detail stream остаются открытыми.
+**Статус:** S15–S22 — исторические этапы; S23 foundation объединён в main, CD-024/CD-025 остаются follow-up по реальным DOM edge cases. S24.5–S24.8 завершены для семи источников; S24.9 (Dixy detail enrichment) реализован и принят локально в PR #20, ожидает merge. Расширение источников остаётся отдельным backlog.
 
 Каждый шаг: тесты зелёные, `CHANGELOG.md` обновлён, отдельный коммит.
 Отчёты исторических этапов S15–S22 находятся в `development/reports/v15/`; отчёты S23 — `development/reports/s23/`; S24 acceptance — `development/s24/`.
@@ -101,10 +101,31 @@
 
 ## S24.8 — расширенная карточка подтверждённого товара
 
-**Статус:** в работе в `feat/s24-8-expanded-product-detail-20261202`.
+**Статус:** завершено, PR #19 merged в `main` (`5db53b1`); локальная браузерная приёмка 2026-12-03 пройдена на Auchan, Dixy и Magnit. 15 read-model tests и JS syntax прошли; DB/WAL fingerprints до/после совпали.
 
-- [ ] Обзор сохранённой идентичности и последнего снимка источника.
-- [ ] Provenance источника и импорта для каждого наблюдения.
-- [ ] Полная детализация исходных price/category/asset/candidate observations.
-- [ ] Просмотр полей и полного raw JSON с безопасным escaping.
-- [ ] Тесты, CI и локальная приёмка на товарах разных сетей.
+- [x] Обзор сохранённой идентичности и последнего снимка источника.
+- [x] Provenance источника и импорта для каждого наблюдения.
+- [x] Полная детализация исходных price/category/asset/candidate observations.
+- [x] Просмотр полей и полного raw JSON с безопасным escaping.
+- [x] Тесты, CI и локальная приёмка на товарах трёх сетей.
+
+## S24.9 — Dixy detail enrichment stream
+
+**Статус:** реализация и локальная приёмка завершены 2026-12-03 в PR #20; ожидает review/merge. Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Полная спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+
+| Показатель | Результат |
+| :--- | ---: |
+| Detail source rows | 8,427 |
+| Exact matches to existing Dixy confirmed products | 8,427 |
+| Duplicate/unmatched IDs | 0 |
+| Enriched detail records | 1,345 |
+| Identity/URL/timestamp-only records | 7,082 |
+| Focused local Python tests | 33 passed |
+| Local disposable pilot | PASS |
+| Browser acceptance | PASS (Colgate, Fairy, identity-only Hinkali) |
+
+- [x] Закрепить source hash, count, field types/states и exact join profile.
+- [x] Additive S24 schema v2 → v3 для отдельного detail import journal и immutable detail observations.
+- [x] Disposable-DB pilot: migration only on copy, first import + repeat no-op, FK=0, `quick_check=ok`, legacy fingerprint unchanged, source DB/WAL and source JSON unchanged.
+- [x] Read-only API/UI detail history с provenance и raw JSON; без перезаписи catalogue observations.
+- [x] Локальная приёмка API и браузера на enriched и identity-only товарах; production migration/import не выполнялись.

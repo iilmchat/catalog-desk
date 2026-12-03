@@ -1,6 +1,6 @@
 # Реестр технических рисков Catalog Desk
 
-**Актуально на 2026-12-02 · main включает PR #8–#16.** Статусы ниже сверены с merge history, CI и локальной приёмкой S24.
+**Актуально на 2026-12-03 · main включает PR #8–#19.** Статусы сверены с merge history, CI и локальной приёмкой S24. Текущая продуктовая работа S24.9 — отдельный Dixy detail stream; спецификация и source audit находятся в [S24_9_DIXY_DETAIL_ENRICHMENT.md](development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
 
 ## S23 — надёжность метаданных и локального API
 
