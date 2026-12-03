@@ -1,7 +1,7 @@
 # S24.10 — Magnit store context
 
-**State:** implementation on `feat/s24-10-magnit-store-context-20261203`; local acceptance pending.  
-**Base:** `main` at `96b287d1fe6ee8d51b6f4007481f3700853cd914`.  
+**State:** implementation on `feat/s24-10-magnit-store-context-20261203`; local acceptance pending.
+**Base:** `main` at `96b287d1fe6ee8d51b6f4007481f3700853cd914`.
 **Source snapshot:** `magnit_products.json`, 21,126 records, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`.
 
 ## 1. Source audit
