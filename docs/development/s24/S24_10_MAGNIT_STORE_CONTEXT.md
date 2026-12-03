@@ -1,7 +1,7 @@
 # S24.10 — Magnit store context
 
-**State:** implementation and Windows/API/browser acceptance completed 2026-12-03; PR #21 open for review.
-**Base:** `main` at `96b287d1fe6ee8d51b6f4007481f3700853cd914`.
+**State:** implementation and Windows/API/browser acceptance completed 2026-12-03; PR #21 merged into `main` on 2026-12-03 (`235ceba659de8ced0e084201f340ee2b2eef531b`).
+**Base before PR:** `main` at `96b287d1fe6ee8d51b6f4007481f3700853cd914`. **Merged main:** `235ceba659de8ced0e084201f340ee2b2eef531b`.
 **Source snapshot:** `magnit_products.json`, 21,126 records, SHA-256 `a205c339ced35cbe868873239f4c49e8e4cde7818f6479a7e8da1c46c0b0b498`.
 
 ## 1. Source audit
@@ -44,7 +44,7 @@ No coordinates, opening hours, store format, delivery radius or nationwide cover
 - [x] Read-only API uses the existing `mode=ro` / `query_only=ON` model; the focused immutability test confirms database bytes remain unchanged during reads.
 - [x] Browser observation detail shows store code, name, address, regional-center code, source references and the explicit single-store scope note.
 - [x] Original raw JSON, source `store_code` value and retailer-scoped product identity remain unchanged.
-- [x] Windows local tests, isolated API smoke and browser acceptance passed; GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`.
+- [x] Windows local tests, isolated API smoke and browser acceptance passed; GitHub Actions run #276 passed for implementation head `18123a725c380f6ff71ef6b46ddd5dc5885a4af7`; post-merge `main` CI run #279 (`47111037122`) also completed successfully on merge commit `235ceba659de8ced0e084201f340ee2b2eef531b`.
 
 See [MAGNIT_SOURCE_MAPPING.md](source/MAGNIT_SOURCE_MAPPING.md) for the audited source mapping.
 
@@ -56,3 +56,8 @@ See [MAGNIT_SOURCE_MAPPING.md](source/MAGNIT_SOURCE_MAPPING.md) for the audited 
 - API assertions covered Magnit import #7 (21,126 committed rows), store context for code `992301`, non-Magnit isolation, observation #159759/product #152875, and raw source value preservation.
 - Browser acceptance: observation #180884 / confirmed product #174000 displayed the store name, address, regional-center code, source field/type, exact snapshot SHA/count/date, reference links and single-store scope warning.
 - No production migration, import, source rewrite or image download was performed.
+
+### Post-merge verification
+
+- PR #21: merged 2026-12-03; merge commit `235ceba659de8ced0e084201f340ee2b2eef531b`.
+- GitHub Actions run #279 (`47111037122`) on `main` completed with conclusion `success`.
