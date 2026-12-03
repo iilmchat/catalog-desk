@@ -121,7 +121,23 @@
 - [ ] HTML-значения из источника отображаются как текст, не исполняются как разметка/скрипт.
 - [ ] API detail остаётся GET-only и использует read-only SQLite connection; hash БД до/после серии detail GET совпадает.
 
-## 11. Дефект найден
+## 11. S24.9 Dixy detail enrichment (schema v3)
+
+- [ ] Сначала выполнить source preflight по pinned SHA-256/count; источник не меняется во время проверки.
+- [ ] Запустить `tools/s24_dixy_detail_pilot.py` на рабочей SQLite как read-only source и отдельной новой disposable output directory.
+- [ ] Подтвердить в отчёте: 8 427 detail observations; 8 427 точных существующих Dixy product ID; 1 345 `enriched`; 7 082 `identity_only`; ноль unmatched/duplicate IDs.
+- [ ] Подтвердить, что schema v2 → v3 выполнена только в disposable DB, исходные catalogue/import/price/category/asset counts не изменились, legacy fingerprint совпал.
+- [ ] Повторный detail import того же SHA-256 возвращает no-op и не добавляет detail observations.
+- [ ] `foreign_key_check` возвращает 0 нарушений, `quick_check=ok`; SHA-256 source DB/WAL и source JSON до/после не изменился.
+- [ ] В detail history показываются отдельные источник, scrape timestamp, source hash, import status/time, row index и полный raw JSON.
+- [ ] Для `identity_only` записи UI прямо сообщает об отсутствии дополнительных полей; она не считается enriched.
+- [ ] Detail `name` не заменяет catalogue title; HTML entity strings показываются как исходный текст. Raw JSON сохраняет null, пропуски, типы и исходные строки.
+- [ ] Detail `price` и `price_currency` остаются отдельными исходными полями; валюта показывается только как объявленное источником значение, semantic role не придумывается.
+- [ ] Нет записи detail-полей в catalogue observation/price/category tables, нет создания catalogue products и нет сетевых запросов к Dixy.
+
+**Важно:** production SQLite schema migration и detail import не входят в эту приёмку. Для них нужен отдельный reviewed backup/preflight и явное разрешение.
+
+## 12. Дефект найден
 
 Записать `CD-XXX` в [KNOWN_ISSUES.md](../KNOWN_ISSUES.md), статус `Open`,
 ссылка на шаг в [TODO_SPRINTS.md](../TODO_SPRINTS.md), приложить файл/шаг воспроизведения.
