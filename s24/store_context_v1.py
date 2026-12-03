@@ -81,4 +81,3 @@ def resolve_store_context_for_import(
         retailer_key, source_sha256, MAGNIT_STORE_CODE,
         source_record_count=source_record_count, import_status=import_status,
     )
-
