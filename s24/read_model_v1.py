@@ -66,8 +66,17 @@ def _schema_state(conn: sqlite3.Connection) -> tuple[bool, str | None]:
     ).fetchone()
     if row is None:
         return False, "S24 schema version marker is missing"
-    if str(row[0]) not in {"1", "2"}:
+    version = str(row[0])
+    if version not in {"1", "2", "3"}:
         return False, f"Unsupported S24 schema version: {row[0]}"
+    if version == "3":
+        detail_tables = {
+            "retailer_product_detail_imports",
+            "retailer_product_detail_observations",
+        }
+        missing_detail = sorted(detail_tables - present)
+        if missing_detail:
+            return False, "S24 v3 detail schema is incomplete; missing: " + ", ".join(missing_detail)
     return True, None
 
 
@@ -705,6 +714,9 @@ def get_confirmed_product(
         ).fetchone()
         if product_row is None:
             return None
+        schema_version = int(conn.execute(
+            "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
+        ).fetchone()[0])
         observations = conn.execute(
             """
             SELECT o.*,i.source_file_name,i.source_sha256,i.imported_at_utc,
@@ -720,6 +732,37 @@ def get_confirmed_product(
         items = _attach_related(conn, [dict(row) for row in observations])
         for item in items:
             item["raw_record"] = _decode_json(item.pop("raw_record_json"))
+
+        detail_items: list[dict[str, Any]] = []
+        detail_total = 0
+        detail_stream_available = schema_version >= 3
+        if detail_stream_available:
+            detail_rows = conn.execute(
+                """
+                SELECT d.*,i.source_file_name,i.source_sha256,i.source_size_bytes,
+                       i.source_mtime_ns,i.source_mtime_utc,i.imported_at_utc,
+                       i.import_status,i.source_record_count,i.committed_record_count,
+                       i.enriched_record_count,i.identity_only_record_count
+                FROM retailer_product_detail_observations d
+                JOIN retailer_product_detail_imports i
+                  ON i.detail_import_id=d.detail_import_id
+                 AND i.retailer_key=d.retailer_key
+                WHERE d.catalog_product_id=?
+                ORDER BY d.scraped_at_utc DESC,d.detail_observation_id DESC
+                LIMIT ?
+                """,
+                (catalog_product_id, observation_limit),
+            ).fetchall()
+            detail_items = [dict(row) for row in detail_rows]
+            for item in detail_items:
+                item["raw_record"] = _decode_json(item.pop("raw_record_json"))
+            detail_total = _count(
+                conn,
+                "SELECT COUNT(*) FROM retailer_product_detail_observations "
+                "WHERE catalog_product_id=?",
+                (catalog_product_id,),
+            )
+
         return {
             "available": True,
             "product": dict(product_row),
@@ -730,6 +773,9 @@ def get_confirmed_product(
                 "WHERE catalog_product_id=? AND identity_status='resolved'",
                 (catalog_product_id,),
             ),
+            "detail_stream_available": detail_stream_available,
+            "detail_observations": detail_items,
+            "detail_observations_total": detail_total,
         }
 
 
