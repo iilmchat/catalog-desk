@@ -530,6 +530,56 @@ function renderS24ObservationDetail(o,index){
    '<section><h4>Исходные поля записи</h4>'+renderS24RawPayload(o.raw_record)+'</section>'+
   '</div></details>';
 }
+function renderS24DixyDetailObservation(o,index){
+ const raw=o.raw_record||{};
+ const sourceUrl=o.source_product_url?safeUrl(o.source_product_url):'';
+ const provenance=[
+  ['ID detail-наблюдения',o.detail_observation_id],
+  ['Статус записи',o.detail_record_state==='enriched'?'Есть дополнительные поля':'Только ID / URL / дата'],
+  ['Внешний ID источника',o.source_external_product_id],
+  ['Тип внешнего ID',o.source_external_id_type],
+  ['Исходное значение ID (JSON)',o.source_external_id_raw_json],
+  ['Дата снимка как в источнике',o.scraped_at_raw],
+  ['Дата снимка UTC',o.scraped_at_utc],
+  ['Статус даты снимка',o.scraped_at_status],
+  ['Создано в хранилище UTC',o.created_at_utc],
+  ['Файл источника',o.source_file_name],
+  ['SHA-256 источника',o.source_sha256],
+  ['Строк в исходном файле',o.source_record_count],
+  ['Индекс записи (с нуля)',o.source_record_index],
+  ['Статус импорта',o.import_status],
+  ['Время импорта UTC',o.imported_at_utc],
+  ['Всего строк импорта',o.committed_record_count],
+  ['Строк с detail-полями в импорте',o.enriched_record_count],
+  ['Строк только с ID/URL/датой',o.identity_only_record_count]
+ ];
+ const fields=[
+  ['Название из detail-источника','name'],
+  ['Описание из detail-источника','description'],
+  ['Бренд','brand'],
+  ['SKU','sku'],
+  ['Цена (исходное поле)','price'],
+  ['Валюта, объявленная источником','price_currency'],
+  ['Breadcrumbs (исходный массив)','breadcrumbs'],
+  ['Рейтинг (исходное значение)','rating'],
+  ['Количество отзывов','reviews_count'],
+  ['Количество магазинов','stores_count']
+ ].filter(([,key])=>Object.prototype.hasOwnProperty.call(raw,key));
+ const sourceLink=sourceUrl?'<div class="s24-link-row"><a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">Страница Dixy из detail-источника ↗</a></div>':'';
+ const detailFields=fields.length
+  ?s24MetaTable(fields.map(([label,key])=>[label,raw[key]]))
+  :'<div class="empty-inline">Дополнительные поля в этой исходной записи отсутствуют.</div>';
+ const stateNote=o.detail_record_state==='enriched'
+  ?'<p class="s24-detail-note">Отдельный снимок detail-источника. Значения показаны как получены; каталог и его основное название не перезаписываются.</p>'
+  :'<p class="s24-detail-note">В этой записи присутствуют только идентификатор, URL и временная отметка. Это не считается обогащённой карточкой.</p>';
+ return '<details class="s24-detail-observation-card" '+(index===0?'open':'')+'><summary><span class="s24-observation-summary-main"><strong>Detail-наблюдение #'+num(o.detail_observation_id)+'</strong><span>'+esc(date(o.scraped_at_raw||o.scraped_at_utc||o.created_at_utc))+'</span></span><span class="s24-observation-summary-meta"><span>'+esc(o.detail_record_state==='enriched'?'Дополнительные поля':'Только ID / URL / дата')+'</span><span>'+esc(o.source_file_name||'Источник не указан')+'</span></span></summary>'+
+  '<div class="s24-observation-content">'+stateNote+
+   '<section><h4>Происхождение detail-снимка</h4>'+s24MetaTable(provenance)+'</section>'+
+   (fields.length?'<section><h4>Исходные detail-поля</h4>'+detailFields+'</section>':'')+
+   sourceLink+
+   '<section><h4>Полный исходный JSON</h4>'+renderS24RawPayload(raw)+'</section>'+
+  '</div></details>';
+}
 function renderS24ProductDetail(data){
  const p=data.product||{},rows=data.observations||[],latest=rows[0]||{};
  const retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key||'—';
@@ -556,9 +606,15 @@ function renderS24ProductDetail(data){
   (imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения (не проверен) ↗</a>':'<span>URL изображения отсутствует</span>')+
   '</div>';
  const observationHistory=rows.length?rows.map((o,index)=>renderS24ObservationDetail(o,index)).join(''):'<div class="empty-inline">Подтверждённые наблюдения не найдены.</div>';
+ const detailRows=data.detail_observations||[];
+ const dixyDetailSection=p.retailer_key==='dixy'&&data.detail_stream_available
+  ?'<section class="s24-detail-enrichment"><div class="s24-history-section-head"><div><h3>Дополнительные сведения Dixy</h3><p class="panel-subtitle">Отдельный detail-поток; '+num(detailRows.length)+' последних записей из '+num(data.detail_observations_total||0)+'. Он не изменяет исходную историю каталога и идентичность товара.</p></div></div>'+
+    (detailRows.length?detailRows.map((o,index)=>renderS24DixyDetailObservation(o,index)).join(''):'<div class="empty-inline">В хранилище пока нет detail-наблюдений для этого товара.</div>')+'</section>'
+  :'';
  $('#s24-catalog-detail-content').innerHTML=
   '<section class="s24-product-overview"><h3>Сведения о товаре</h3><p class="s24-detail-note">Поля ниже отражают последний доступный снимок источника и сохранённую идентичность внутри выбранной сети. Пустые значения не восстанавливаются предположениями.</p>'+
   '<div class="s24-detail-grid">'+overview.map(row=>'<div><small>'+esc(row[0])+'</small><strong>'+esc(s24DisplayValue(row[1]))+'</strong></div>').join('')+'</div>'+links+'</section>'+
+  dixyDetailSection+
   '<section class="s24-observation-history"><div class="s24-history-section-head"><div><h3>История исходных наблюдений</h3><p class="panel-subtitle">Показаны последние '+num(rows.length)+' из '+num(data.observations_total||0)+' подтверждённых наблюдений. Самое новое наблюдение раскрыто; остальные можно открыть отдельно.</p></div></div>'+
   (rows.length?observationHistory:'<div class="empty-inline">История отсутствует.</div>')+'</section>';
  $('#s24-catalog-product-detail').hidden=false;
