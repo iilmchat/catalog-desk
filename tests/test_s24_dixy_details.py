@@ -231,6 +231,8 @@ class DixyDetailStreamTests(unittest.TestCase):
             )
             source.execute("CREATE TABLE legacy_products(id INTEGER PRIMARY KEY)")
             source.execute("INSERT INTO legacy_products VALUES(1)")
+            source.execute("DROP TABLE retailer_product_detail_condition_evidence")
+            source.execute("DROP TABLE retailer_product_detail_price_observations")
             source.execute("DROP TABLE retailer_product_detail_observations")
             source.execute("DROP TABLE retailer_product_detail_imports")
             source.execute(
@@ -248,7 +250,7 @@ class DixyDetailStreamTests(unittest.TestCase):
         )
         self.assertTrue(report["pilot_passed"])
         self.assertTrue(report["schema_migration_applied"])
-        self.assertEqual(report["disposable_schema_version"], "3")
+        self.assertEqual(report["disposable_schema_version"], "4")
         self.assertEqual(report["detail_observation_count"], 2)
         self.assertEqual(
             report["detail_observations_by_state"],

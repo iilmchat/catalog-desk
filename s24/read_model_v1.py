@@ -69,16 +69,24 @@ def _schema_state(conn: sqlite3.Connection) -> tuple[bool, str | None]:
     if row is None:
         return False, "S24 schema version marker is missing"
     version = str(row[0])
-    if version not in {"1", "2", "3"}:
+    if version not in {"1", "2", "3", "4"}:
         return False, f"Unsupported S24 schema version: {row[0]}"
-    if version == "3":
+    if version in {"3", "4"}:
         detail_tables = {
             "retailer_product_detail_imports",
             "retailer_product_detail_observations",
         }
         missing_detail = sorted(detail_tables - present)
         if missing_detail:
-            return False, "S24 v3 detail schema is incomplete; missing: " + ", ".join(missing_detail)
+            return False, f"S24 v{version} detail schema is incomplete; missing: " + ", ".join(missing_detail)
+    if version == "4":
+        evidence_tables = {
+            "retailer_product_detail_price_observations",
+            "retailer_product_detail_condition_evidence",
+        }
+        missing_evidence = sorted(evidence_tables - present)
+        if missing_evidence:
+            return False, "S24 v4 evidence schema is incomplete; missing: " + ", ".join(missing_evidence)
     return True, None
 
 
@@ -797,6 +805,62 @@ def get_confirmed_product(
             detail_items = [dict(row) for row in detail_rows]
             for item in detail_items:
                 item["raw_record"] = _decode_json(item.pop("raw_record_json"))
+                item["price_evidence"] = []
+                item["condition_evidence"] = []
+
+            # v3 has only the original detail stream. v4 additionally exposes
+            # independently stored price and condition evidence.
+            if schema_version >= 4 and detail_items:
+                detail_ids = [
+                    int(item["detail_observation_id"]) for item in detail_items
+                ]
+                placeholders = ",".join("?" for _ in detail_ids)
+
+                price_by_detail: dict[int, list[dict[str, Any]]] = {}
+                price_rows = conn.execute(
+                    f"""
+                    SELECT *
+                    FROM retailer_product_detail_price_observations
+                    WHERE detail_observation_id IN ({placeholders})
+                    ORDER BY detail_observation_id,source_price_index,
+                             detail_price_observation_id
+                    """,
+                    tuple(detail_ids),
+                ).fetchall()
+
+                for row in price_rows:
+                    evidence = dict(row)
+                    evidence["raw_evidence"] = _decode_json(
+                        evidence.pop("raw_price_evidence_json")
+                    )
+                    detail_id = int(evidence["detail_observation_id"])
+                    price_by_detail.setdefault(detail_id, []).append(evidence)
+
+                condition_by_detail: dict[int, list[dict[str, Any]]] = {}
+                condition_rows = conn.execute(
+                    f"""
+                    SELECT *
+                    FROM retailer_product_detail_condition_evidence
+                    WHERE detail_observation_id IN ({placeholders})
+                    ORDER BY detail_observation_id,source_condition_index,
+                             detail_condition_evidence_id
+                    """,
+                    tuple(detail_ids),
+                ).fetchall()
+
+                for row in condition_rows:
+                    evidence = dict(row)
+                    evidence["raw_evidence"] = _decode_json(
+                        evidence.pop("raw_condition_evidence_json")
+                    )
+                    detail_id = int(evidence["detail_observation_id"])
+                    condition_by_detail.setdefault(detail_id, []).append(evidence)
+
+                for item in detail_items:
+                    detail_id = int(item["detail_observation_id"])
+                    item["price_evidence"] = price_by_detail.get(detail_id, [])
+                    item["condition_evidence"] = condition_by_detail.get(detail_id, [])
+
             detail_total = _count(
                 conn,
                 "SELECT COUNT(*) FROM retailer_product_detail_observations "

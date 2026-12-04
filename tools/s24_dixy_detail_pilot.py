@@ -24,7 +24,9 @@ from s24.dixy_details_v1 import (  # noqa: E402
     source_file_state,
     validate_dixy_detail_source,
 )
-from s24.schema_v1 import SCHEMA_VERSION, apply_schema  # noqa: E402
+from s24.schema_v1 import (  # noqa: E402
+    SCHEMA_VERSION, DETAIL_SCHEMA_VERSION, apply_schema,
+)
 
 BASE_S24_TABLES = (
     "retailer_catalog_imports",
@@ -91,9 +93,11 @@ def copy_database_read_only(source: Path, destination: Path) -> dict[str, Any]:
         version_row = target_conn.execute(
             "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
         ).fetchone()
-        if version_row is None or str(version_row[0]) not in {"2", str(SCHEMA_VERSION)}:
+        if version_row is None or str(version_row[0]) not in {
+            "2", str(DETAIL_SCHEMA_VERSION), str(SCHEMA_VERSION)
+        }:
             raise RuntimeError(
-                f"Expected source S24 schema v2 or v{SCHEMA_VERSION}, got "
+                f"Expected source S24 schema v2, v{DETAIL_SCHEMA_VERSION} or v{SCHEMA_VERSION}, got "
                 f"{None if version_row is None else version_row[0]}"
             )
         target_conn.commit()

@@ -1,4 +1,5 @@
-"""Validated Dixy detail-enrichment stream storage for S24 schema v3.
+"""Validated Dixy detail-enrichment stream storage for S24 schema v4.
+Source validation remains compatible with historical schemas v2 and v3.
 
 This module never locates or opens the production database. Callers provide an
 already-open SQLite connection and own any database-copy / transaction policy.
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .schema_v1 import SCHEMA_VERSION, utc_now
+from .schema_v1 import SCHEMA_VERSION, DETAIL_SCHEMA_VERSION, utc_now
 
 RETAILER = "dixy"
 EXPECTED_SOURCE_SHA256 = "f9eaed39ecc91eb3dadd2ee203bfa5482b4f52dba5d00355bbb7c923509a85ab"
@@ -105,8 +106,10 @@ def validate_dixy_detail_source(
     schema_row = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
     ).fetchone()
-    if schema_row is None or int(schema_row[0]) not in {2, SCHEMA_VERSION}:
-        raise RuntimeError("Dixy detail validation requires an installed S24 schema v2 or v3")
+    if schema_row is None or int(schema_row[0]) not in {
+        2, DETAIL_SCHEMA_VERSION, SCHEMA_VERSION
+    }:
+        raise RuntimeError("Dixy detail validation requires an installed S24 schema v2, v3 or v4")
 
     product_rows = conn.execute(
         "SELECT catalog_product_id,external_product_id FROM retailer_catalog_products "

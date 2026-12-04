@@ -198,7 +198,7 @@ class S24ReadModelTests(unittest.TestCase):
     def test_summary_aggregates_network_counts_without_merging_identities(self):
         data = get_summary(self.db)
         self.assertTrue(data["available"])
-        self.assertEqual(data["schema_version"], 3)
+        self.assertEqual(data["schema_version"], 4)
         self.assertEqual(data["totals"]["observations"], 2)
         self.assertEqual(data["totals"]["confirmed_products"], 1)
         self.assertEqual(data["totals"]["pending_observations"], 1)
@@ -359,6 +359,56 @@ class S24ReadModelTests(unittest.TestCase):
                     json.dumps(raw, ensure_ascii=False),
                 ),
             )
+            detail_observation_id = int(
+                conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            )
+
+            conn.execute(
+                """
+                INSERT INTO retailer_product_detail_price_observations(
+                    detail_observation_id,source_price_index,value_decimal_text,
+                    currency_code,price_role,source_label,source_context,evidence_type,
+                    visual_visibility_confirmed,parts_match,
+                    raw_price_evidence_json,created_at_utc
+                ) VALUES(?,0,'41.99','RUB','old','Старая цена',
+                         'Старая цена 41 99 ₽','main_product_dom',1,1,?,?)
+                """,
+                (
+                    detail_observation_id,
+                    json.dumps({"source": "fixture-old"}, ensure_ascii=False),
+                    "2026-12-03T00:00:00+00:00",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO retailer_product_detail_price_observations(
+                    detail_observation_id,source_price_index,value_decimal_text,
+                    currency_code,price_role,source_label,source_context,evidence_type,
+                    visual_visibility_confirmed,parts_match,
+                    raw_price_evidence_json,created_at_utc
+                ) VALUES(?,1,'37.79','RUB','current','Цена',
+                         'Цена 37 79 ₽','main_product_dom',1,1,?,?)
+                """,
+                (
+                    detail_observation_id,
+                    json.dumps({"source": "fixture-current"}, ensure_ascii=False),
+                    "2026-12-03T00:00:00+00:00",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO retailer_product_detail_condition_evidence(
+                    detail_observation_id,source_condition_index,condition_text,
+                    condition_kind,minimum_quantity,linked_detail_price_observation_id,
+                    association_status,raw_condition_evidence_json,created_at_utc
+                ) VALUES(?,0,'% от 4 шт.','unknown',NULL,NULL,'unlinked',?,?)
+                """,
+                (
+                    detail_observation_id,
+                    json.dumps({"source": "fixture-condition"}, ensure_ascii=False),
+                    "2026-12-03T00:00:00+00:00",
+                ),
+            )
             conn.commit()
         finally:
             conn.close()
@@ -376,6 +426,29 @@ class S24ReadModelTests(unittest.TestCase):
         self.assertEqual(detail["source_sha256"], "c" * 64)
         self.assertEqual(detail["raw_record"]["price"], None)
         self.assertEqual(detail["raw_record"]["name"], "Зефир &amp; мармелад")
+        self.assertEqual(
+            [(item["value_decimal_text"], item["price_role"])
+             for item in detail["price_evidence"]],
+            [("41.99", "old"), ("37.79", "current")],
+        )
+        self.assertEqual(
+            detail["price_evidence"][0]["raw_evidence"],
+            {"source": "fixture-old"},
+        )
+        self.assertEqual(len(detail["condition_evidence"]), 1)
+        self.assertEqual(
+            detail["condition_evidence"][0]["condition_text"], "% от 4 шт."
+        )
+        self.assertEqual(
+            detail["condition_evidence"][0]["association_status"], "unlinked"
+        )
+        self.assertIsNone(
+            detail["condition_evidence"][0]["linked_detail_price_observation_id"]
+        )
+        self.assertEqual(
+            detail["condition_evidence"][0]["raw_evidence"],
+            {"source": "fixture-condition"},
+        )
 
     def conn_product_id(self):
         conn = sqlite3.connect(self.db)
@@ -390,6 +463,8 @@ class S24ReadModelTests(unittest.TestCase):
     def test_schema_v2_read_model_remains_available_without_detail_tables(self):
         conn = connect(str(self.db))
         try:
+            conn.execute("DROP TABLE retailer_product_detail_condition_evidence")
+            conn.execute("DROP TABLE retailer_product_detail_price_observations")
             conn.execute("DROP TABLE retailer_product_detail_observations")
             conn.execute("DROP TABLE retailer_product_detail_imports")
             conn.execute(
@@ -403,6 +478,26 @@ class S24ReadModelTests(unittest.TestCase):
         data = get_confirmed_product(self.db, product_id)
         self.assertTrue(data["available"])
         self.assertFalse(data["detail_stream_available"])
+        self.assertEqual(data["detail_observations"], [])
+        self.assertEqual(data["detail_observations_total"], 0)
+
+
+    def test_schema_v3_read_model_remains_available_without_v4_evidence_tables(self):
+        conn = connect(str(self.db))
+        try:
+            conn.execute("DROP TABLE retailer_product_detail_condition_evidence")
+            conn.execute("DROP TABLE retailer_product_detail_price_observations")
+            conn.execute(
+                "UPDATE retailer_catalog_meta SET meta_value='3' WHERE meta_key='schema_version'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        product_id = self.conn_product_id()
+        data = get_confirmed_product(self.db, product_id)
+        self.assertTrue(data["available"])
+        self.assertTrue(data["detail_stream_available"])
         self.assertEqual(data["detail_observations"], [])
         self.assertEqual(data["detail_observations_total"], 0)
 

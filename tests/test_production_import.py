@@ -333,7 +333,7 @@ class ProductionApplyFlowTests(unittest.TestCase):
                 self.assertEqual(seeded["inserted_observations"], 1)
             db.commit()
             initial_state = production._database_state(db)
-            self.assertEqual(initial_state["s24_schema_version"], "2")
+            self.assertEqual(initial_state["s24_schema_version"], "4")
             self.assertEqual(initial_state["legacy_object_count"], 24)
             self.assertEqual(initial_state["s24_data_counts"]["retailer_catalog_imports"], 6)
             db.close()
