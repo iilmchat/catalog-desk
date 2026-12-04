@@ -3,22 +3,22 @@
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const state = { view:'dashboard', page:1, productPages:1, productTotal:0, toastTimer:null, polling:false,
-  chain:localStorage.getItem('catalog_chain')||'5ka', stores:[] };
-const headings = {dashboard:'Обзор',products:'Каталог товаров',search:'Поиск по составу',enrichment:'Массовое обогащение',analytics:'Аналитика',changes:'Изменения цен',favorites:'Избранное',collection:'Сбор и импорты'};
+  chain:localStorage.getItem('catalog_chain')||'5ka', stores:[], s24Page:1, s24PageSize:25, s24Total:0, s24CatalogPage:1, s24CatalogPageSize:50, s24CatalogTotal:0, s24Selected:[] };
+const headings = {dashboard:'Обзор',products:'Каталог товаров',search:'Поиск по составу',enrichment:'Массовое обогащение',analytics:'Аналитика',changes:'Изменения цен',favorites:'Избранное',collection:'Сбор и импорты',s24:'S24 — каталоги наблюдений'};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function money(v){if(v===null||v===undefined||v==='')return '—';return new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v))+' ₽';}
 function num(v){return new Intl.NumberFormat('ru-RU').format(Number(v||0));}
 function date(v,time=true){if(!v)return '—';const d=new Date(v);if(Number.isNaN(d.getTime()))return String(v).replace('T',' ').slice(0,19);return d.toLocaleString('ru-RU',time?{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}:{day:'2-digit',month:'2-digit',year:'numeric'});}
 function safeUrl(v){try{const u=new URL(v,location.origin);return ['http:','https:'].includes(u.protocol)?u.href:'';}catch(_){return '';}}
 function toast(msg){const e=$('#toast');e.textContent=msg;e.classList.add('show');clearTimeout(state.toastTimer);state.toastTimer=setTimeout(()=>e.classList.remove('show'),3000);}
-function withChain(path){if(!path.startsWith('/api/')||path.startsWith('/api/stores')||path.startsWith('/api/job'))return path;return path+(path.includes('?')?'&':'?')+'chain='+encodeURIComponent(state.chain);}
+function withChain(path){if(!path.startsWith('/api/')||path.startsWith('/api/stores')||path.startsWith('/api/job')||path.startsWith('/api/s24/'))return path;return path+(path.includes('?')?'&':'?')+'chain='+encodeURIComponent(state.chain);}
 async function api(path,options={}){const r=await fetch(withChain(path),options);const ct=r.headers.get('content-type')||'';const d=ct.includes('application/json')?await r.json():await r.text();if(!r.ok)throw new Error(d?.error||d||`HTTP ${r.status}`);return d;}
 function post(path,body){const payload={...(body||{})};if(payload.chain===undefined)payload.chain=state.chain;return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});}
 
 function storeTitle(chain){return state.stores.find(s=>s.chain===chain)?.title||chain;}
-function applyStoreLabels(){const s=state.stores.find(x=>x.chain===state.chain)||{title:'Пятёрочка',sap_codes:['35XY'],chain:'5ka'};const bt=$('#brand-title'),crumb=$('#crumb-store'),foot=$('#footer-store'),mark=$('#brand-mark'),sap=$('#store-sap');if(bt)bt.textContent=s.title;if(crumb)crumb.textContent=s.title;if(foot)foot.textContent=`${s.title} · SAP ${s.sap_codes[0]||'—'}`;if(mark)mark.textContent=s.chain==='5ka'?'5':'П';if(sap)sap.textContent='SAP '+(s.sap_codes[0]||'—');document.title=`${s.title} — Catalog Desk V15.0`;}
+function applyStoreLabels(){const s=state.stores.find(x=>x.chain===state.chain)||{title:'Пятёрочка',sap_codes:['35XY'],chain:'5ka'};const bt=$('#brand-title'),crumb=$('#crumb-store'),foot=$('#footer-store'),mark=$('#brand-mark'),sap=$('#store-sap');if(bt)bt.textContent=s.title;if(crumb)crumb.textContent=s.title;if(foot)foot.textContent=`${s.title} · SAP ${s.sap_codes[0]||'—'}`;if(mark)mark.textContent=s.chain==='5ka'?'5':'П';if(sap)sap.textContent='SAP '+(s.sap_codes[0]||'—');document.title=`${s.title} — Catalog Desk V16.1.0`;}
 async function initStoreSwitch(){try{state.stores=await api('/api/stores');const sel=$('#store-chain');if(sel){sel.innerHTML=state.stores.map(s=>`<option value="${esc(s.chain)}">${esc(s.title)}</option>`).join('');if(!state.stores.some(s=>s.chain===state.chain))state.chain='5ka';sel.value=state.chain;sel.addEventListener('change',()=>{state.chain=sel.value;localStorage.setItem('catalog_chain',state.chain);applyStoreLabels();setView(state.view);});}applyStoreLabels();}catch(err){applyStoreLabels();}}
-function setView(v){if(!Object.prototype.hasOwnProperty.call(headings,v))return;state.view=v;$$('.view').forEach(e=>{const active=e.id===`view-${v}`;e.classList.toggle('active',active);e.hidden=!active;});$$('.nav-link').forEach(e=>{const active=e.dataset.view===v;e.classList.toggle('active',active);if(active)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');});$('#page-heading').textContent=headings[v];$('#sidebar').classList.remove('open');if(v==='dashboard')loadDashboard();if(v==='products')loadProducts();if(v==='search')loadSearch();if(v==='enrichment')loadMassEnrichment(true);if(v==='analytics')loadAnalytics();if(v==='changes')loadChanges();if(v==='favorites')loadFavorites();if(v==='collection')loadCollection();}
+function setView(v){if(!Object.prototype.hasOwnProperty.call(headings,v))return;state.view=v;$$('.view').forEach(e=>{const active=e.id===`view-${v}`;e.classList.toggle('active',active);e.hidden=!active;});$$('.nav-link').forEach(e=>{const active=e.dataset.view===v;e.classList.toggle('active',active);if(active)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');});$('#page-heading').textContent=headings[v];$('#sidebar').classList.remove('open');if(v==='dashboard')loadDashboard();if(v==='products')loadProducts();if(v==='search')loadSearch();if(v==='enrichment')loadMassEnrichment(true);if(v==='analytics')loadAnalytics();if(v==='changes')loadChanges();if(v==='favorites')loadFavorites();if(v==='collection')loadCollection();if(v==='s24')loadS24();}
 function showDbError(err,nodeId='category-bars'){toast(err.message||'Ошибка доступа к базе');const n=$('#'+nodeId);if(n)n.innerHTML=`<div class="empty-inline">${esc(err.message)}</div>`;}
 
 async function loadDashboard(){
@@ -101,8 +101,17 @@ async function loadEnrichment(resetQueue=true){
 let massOffset=0,massSearchTimer=null,massCategoriesReady=false;
 const taskLabels={pending:'Ожидает',opened:'Открыта',exported:'JSON сохранён',processed:'Обработано',skipped:'Пропущено'};
 function renderMassSummary(s){
-  const cards=[[num(s.total),'ВСЕГО ТОВАРОВ','В базе магазина'],[num(s.processed),'ОБРАБОТАНО','Доп. JSON импортирован'],[num(s.pending),'ОЖИДАЮТ','Ещё не открывались'],[`${Number(s.processed_percent||0).toLocaleString('ru-RU')}%`,'ПРОГРЕСС','По отметкам импорта']];
-  $('#mass-summary').innerHTML=cards.map(x=>`<div class="mass-summary-card"><small>${x[1]}</small><strong>${x[0]}</strong><span>${x[2]}</span></div>`).join('');
+  const coverage=s.coverage_counts||{};
+  const breakdown=[100,80,60,40,20,0]
+    .filter(percent=>Number(coverage[String(percent)]||0)>0)
+    .map(percent=>`<span>${percent}%: <b>${num(coverage[String(percent)])}</b></span>`).join('');
+  const cards=[
+    `<div class="mass-summary-card"><small>ВСЕГО ТОВАРОВ</small><strong>${num(s.total)}</strong><span>В базе магазина</span></div>`,
+    `<div class="mass-summary-card mass-summary-processed"><small>ОБРАБОТАНО</small><strong>${num(s.processed)}</strong><span>Есть запись details</span><div class="mass-coverage-breakdown">${breakdown}</div></div>`,
+    `<div class="mass-summary-card"><small>ОЖИДАЮТ</small><strong>${num(s.pending)}</strong><span>Нет записи details</span></div>`,
+    `<div class="mass-summary-card"><small>ПРОГРЕСС</small><strong>${Number(s.processed_percent||0).toLocaleString('ru-RU')}%</strong><span>Доп. сведения импортированы</span></div>`
+  ];
+  $('#mass-summary').innerHTML=cards.join('');
 }
 function renderMassCategories(rows){
   $('#mass-category-count').textContent=`${rows.length} категорий`;
@@ -113,7 +122,7 @@ function renderMassRow(p){
   const img=safeUrl(p.local_image||p.image_url);const status=p.task_status||'pending';
   const actions=`<div class="mass-row-actions">${p.product_url?`<button class="view-button" data-mass-open data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}" data-url="${esc(safeUrl(p.product_url))}">Открыть ↗</button>`:'<span class="muted-chip">Нет URL</span>'}${status!=='processed'?`<button class="outline-button small" data-mass-exported data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}">JSON готов</button>`:''}${status==='skipped'?`<button class="outline-button small" data-mass-reset data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}">Вернуть</button>`:`<button class="text-button" data-mass-skip data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}">Пропустить</button>`}</div>`;
   const blocks=(p.detail_blocks||[]).join(' · ')||'Нет подробных сведений';
-  return `<tr><td><div class="product-cell">${img?`<img class="product-thumb" src="${esc(img)}" loading="lazy" alt="">`:`<div class="product-thumb placeholder">${state.chain==='5ka'?'5':'П'}</div>`}<div><div class="product-title">${esc(p.name||'Без названия')}</div><div class="product-sub">${esc((p.category_list||[]).join(', ')||p.categories||'')} · ${esc(blocks)}</div></div></div></td><td class="mono">${esc(p.plu)}</td><td class="price-strong">${money(p.current_price)}</td><td><div class="mass-progress"><i><b style="width:${p.detail_percent}%"></b></i><strong>${p.detail_percent}%</strong></div></td><td><span class="mass-status ${esc(status)}">${taskLabels[status]||status}</span></td><td>${actions}</td></tr>`;
+  return `<tr data-mass-row data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}"><td><div class="product-cell">${img?`<img class="product-thumb" src="${esc(img)}" loading="lazy" alt="">`:`<div class="product-thumb placeholder">${state.chain==='5ka'?'5':'П'}</div>`}<div><a href="#" class="product-title mass-product-link" data-mass-product>${esc(p.name||'Без названия')}</a><div class="product-sub">${esc((p.category_list||[]).join(', ')||p.categories||'')} · ${esc(blocks)}</div></div></div></td><td class="mono">${esc(p.plu)}</td><td class="price-strong">${money(p.current_price)}</td><td><div class="mass-progress"><i><b style="width:${p.detail_percent}%"></b></i><strong>${p.detail_percent}%</strong></div></td><td><span class="mass-status ${esc(status)}">${taskLabels[status]||status}</span></td><td>${actions}</td></tr>`;
 }
 async function loadMassEnrichment(reset=true){
   try{
@@ -140,10 +149,14 @@ $('#mass-search')?.addEventListener('input',()=>{clearTimeout(massSearchTimer);m
 $('#mass-prev')?.addEventListener('click',()=>{massOffset=Math.max(0,massOffset-25);loadMassEnrichment(false);});
 $('#mass-next')?.addEventListener('click',()=>{massOffset+=25;loadMassEnrichment(false);});
 $('#mass-queue-body')?.addEventListener('click',e=>{
+  const productLink=e.target.closest('[data-mass-product]');
+  if(productLink){e.preventDefault();const row=productLink.closest('tr[data-mass-row]');if(row)openProduct(row.dataset.sap,row.dataset.plu);return;}
   const open=e.target.closest('[data-mass-open]');if(open){const url=open.dataset.url;if(url)window.open(url,'_blank','noopener');updateMassTask(open,'opened');return;}
   const exported=e.target.closest('[data-mass-exported]');if(exported){updateMassTask(exported,'exported');return;}
   const skip=e.target.closest('[data-mass-skip]');if(skip){updateMassTask(skip,'skip');return;}
   const reset=e.target.closest('[data-mass-reset]');if(reset){updateMassTask(reset,'reset');return;}
+  const row=e.target.closest('tr[data-mass-row]');
+  if(row&&!e.target.closest('button,a,input,select,textarea,.mass-row-actions'))openProduct(row.dataset.sap,row.dataset.plu);
 });
 $('#mass-category-grid')?.addEventListener('click',e=>{const row=e.target.closest('[data-mass-category]');if(row){$('#mass-category-filter').value=row.dataset.massCategory;$('#mass-status-filter').value='all';loadMassEnrichment(true);}});
 $('#mass-open-next')?.addEventListener('click',async()=>{const tab=window.open('about:blank','_blank');try{const d=await api('/api/enrichment/queue?'+new URLSearchParams({status:'pending',completeness:'incomplete',limit:'1',offset:'0'}));const item=d.items?.[0];if(!item){tab?.close();toast('В очереди больше нет ожидающих карточек.');return;}const url=safeUrl(item.product_url);if(tab&&url)tab.location.href=url;else if(url)toast('Браузер заблокировал новую вкладку. Нажми «Открыть» в первой строке очереди.');await post('/api/enrichment/task',{sap_code:item.sap_code,plu:item.plu,action:'opened'});await loadMassEnrichment(true);}catch(err){tab?.close();toast(err.message);}});
@@ -214,15 +227,15 @@ function bindGallery(){
   $('[data-gallery-next]',root)?.addEventListener('click',()=>set(index+1));
   main?.addEventListener('click',()=>{if(imgs.length>1)set(index+1);});
 }
-async function openProduct(sap,plu){$('#product-modal').hidden=false;$('#product-detail').innerHTML='<div class="loading-product">Загружаем товарную карточку…</div>';try{const d=await api(`/api/product?sap=${encodeURIComponent(sap)}&plu=${encodeURIComponent(plu)}`);const p=d.product,hist=d.history||[],ext=d.details||null,q=d.quality||{};const image=safeUrl(p.image_file?`/photos/${String(p.image_file).split(/[\\/]/).pop()}`:p.image_url);const galleryImages=d.images?.length?d.images:[{image_url:p.image_url,local_url:image}];const disc=p.discount_pct!==null&&p.discount_pct!==undefined?`<span class="hero-sale">−${Number(p.discount_pct).toLocaleString('ru-RU')}% скидка</span>`:'';const nutrition=nutritionEntries(ext?.nutrition||{});const attr=ext?.attributes||{};const histPoints=hist.filter(x=>x.current_price!==null&&x.current_price!==undefined);const detailsAvailable=!!(ext&&(ext.composition||ext.description||nutrition.length||Object.keys(attr).length));const productUrl=safeUrl(p.product_url||ext?.product_url);const historyRows=hist.slice().reverse().slice(0,14).map(x=>`<div class="history-row-v11"><span>${date(x.captured_at)}</span><span>${esc(x.category||'')}</span><strong>${money(x.current_price)}</strong><em>${x.discount_pct!==null&&x.discount_pct!==undefined?`−${x.discount_pct}%`:''}</em></div>`).join('');const detailHist=(d.detail_history||[]).map(x=>`<div class="detail-snapshot-row"><span>${date(x.captured_at)}</span><small>Импорт ${date(x.imported_at)}</small></div>`).join('');
-  $('#product-detail').innerHTML=`<div class="product-card-v11"><div class="product-hero-v12">${galleryMarkup(galleryImages,p.name)}<div class="hero-content"><div class="hero-topline"><span class="sku-label">SAP ${esc(p.sap_code)} <b>·</b> PLU ${esc(p.plu)}</span><button class="hero-favorite ${p.is_favorite?'active':''}" data-modal-favorite data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}" data-state="${p.is_favorite?'1':'0'}">${p.is_favorite?'★ В избранном':'☆ В избранное'}</button></div><div class="hero-category">${esc(p.categories||'Категория не указана')}</div><h2 class="hero-title" id="modal-title">${esc(p.name||ext?.product_name||'Без названия')}</h2><div class="hero-price-panel"><div><span class="price-caption">ТЕКУЩАЯ ЦЕНА</span><div class="hero-price">${money(p.current_price)}</div>${p.regular_price&&Number(p.regular_price)>Number(p.current_price)?`<div class="hero-old-price">Обычная цена <s>${money(p.regular_price)}</s></div>`:''}</div><div class="hero-badges">${disc}${p.promo_label?`<span class="hero-promo">${esc(p.promo_label)}</span>`:''}</div></div><div class="hero-actions">${productUrl?`<a href="${esc(productUrl)}" target="_blank" rel="noopener" class="outline-button">Открыть на сайте ↗</a>`:''}<span class="detail-status ${detailsAvailable?'loaded':'missing'}">${detailsAvailable?'✓ Доп. сведения загружены':'＋ Доп. сведения не загружены'}${q.percent!==undefined?`<span class="detail-status loaded">Полнота ${Number(q.percent)}%</span>`:''}${q.contradictions?`<span class="detail-status missing">⚠ ${esc(q.contradictions.kind)}: расхождение ${q.contradictions.difference_percent}%</span>`:''}</span>${productUrl&&!detailsAvailable?`<a href="${esc(productUrl)}" target="_blank" rel="noopener" class="outline-button detail-load-link">Повторно загрузить карточку ↗</a>`:''}</div><div class="hero-dates"><div><small>Первое появление</small><strong>${date(p.first_seen_at)}</strong></div><div><small>Последнее наблюдение</small><strong>${date(p.last_seen_at)}</strong></div><div><small>Первый импорт</small><strong>${date(p.first_imported_at)}</strong></div><div><small>Последний импорт</small><strong>${date(p.last_imported_at)}</strong></div></div></div></div>
-    <div class="product-detail-grid"><section class="detail-panel-v11 composition-panel"><div class="detail-heading"><span class="detail-heading-icon">☷</span><div><small>ИНФОРМАЦИЯ О ТОВАРЕ</small><h3>Состав и описание</h3></div></div>${ext?.description?`<p class="product-description">${esc(ext.description)}</p>`:''}${ext?.composition?`<div class="composition-text">${esc(ext.composition)}</div>`:'<div class="no-details compact-no-details">Состав пока не загружен.</div>'}</section><section class="detail-panel-v11 nutrition-panel"><div class="detail-heading"><span class="detail-heading-icon">◉</span><div><small>НА 100 Г / 100 МЛ</small><h3>Пищевая ценность</h3></div></div>${nutrition.length?`<div class="nutrition-grid">${nutrition.map(x=>`<div class="nutrition-item"><strong>${esc(x.value)}</strong><span>${esc(x.label)}</span></div>`).join('')}</div>`:'<div class="no-details compact-no-details">Пищевая ценность пока не загружена.</div>'}</section><section class="detail-panel-v11 attributes-panel"><div class="detail-heading"><span class="detail-heading-icon">▤</span><div><small>СВОЙСТВА И ПАРАМЕТРЫ</small><h3>Характеристики товара</h3></div></div>${renderAttributes(attr)}${ext?.details_text?`<details class="raw-details"><summary>Показать полный текст карточки</summary><pre>${esc(ext.details_text)}</pre></details>`:``}</section><section class="detail-panel-v11 dates-panel"><div class="detail-heading"><span class="detail-heading-icon">◷</span><div><small>КОНТРОЛЬ ИСТОРИИ</small><h3>Снимки дополнительных сведений</h3></div></div>${detailHist||'<div class="no-details compact-no-details">Подробные характеристики ещё не импортировались.</div>'}</section></div>
+async function openProduct(sap,plu){$('#product-modal').hidden=false;$('#product-detail').innerHTML='<div class="loading-product">Загружаем товарную карточку…</div>';try{const d=await api(`/api/product?sap=${encodeURIComponent(sap)}&plu=${encodeURIComponent(plu)}`);const p=d.product,hist=d.history||[],ext=d.details||null,q=d.quality||{};const image=safeUrl(p.image_file?`/photos/${String(p.image_file).split(/[\\/]/).pop()}`:p.image_url);const galleryImages=d.images?.length?d.images:[{image_url:p.image_url,local_url:image}];const disc=p.discount_pct!==null&&p.discount_pct!==undefined?`<span class="hero-sale">−${Number(p.discount_pct).toLocaleString('ru-RU')}% скидка</span>`:'';const nutrition=nutritionEntries(ext?.nutrition||{});const attr=ext?.attributes||{};const catalogMeta=ext?.catalog_metadata||attr?._catalog_meta||{};const applicability=catalogMeta.field_applicability||{};const histPoints=hist.filter(x=>x.current_price!==null&&x.current_price!==undefined);const detailsAvailable=!!(ext&&(ext.composition||ext.description||nutrition.length||Object.keys(attr).length||catalogMeta.product_class));const productUrl=safeUrl(p.product_url||ext?.product_url);const historyRows=hist.slice().reverse().slice(0,14).map(x=>`<div class="history-row-v11"><span>${date(x.captured_at)}</span><span>${esc(x.category||'')}</span><strong>${money(x.current_price)}</strong><em>${x.discount_pct!==null&&x.discount_pct!==undefined?`−${x.discount_pct}%`:''}</em></div>`).join('');const detailHist=(d.detail_history||[]).map(x=>`<div class="detail-snapshot-row"><span>${date(x.captured_at)}</span><small>Импорт ${date(x.imported_at)}</small></div>`).join('');
+  $('#product-detail').innerHTML=`<div class="product-card-v11"><div class="product-hero-v12">${galleryMarkup(galleryImages,p.name)}<div class="hero-content"><div class="hero-topline"><span class="sku-label">SAP ${esc(p.sap_code)} <b>·</b> PLU ${esc(p.plu)}</span><button class="hero-favorite ${p.is_favorite?'active':''}" data-modal-favorite data-sap="${esc(p.sap_code)}" data-plu="${esc(p.plu)}" data-state="${p.is_favorite?'1':'0'}">${p.is_favorite?'★ В избранном':'☆ В избранное'}</button></div><div class="hero-category">${esc(p.categories||'Категория не указана')}</div><h2 class="hero-title" id="modal-title">${esc(p.name||ext?.product_name||'Без названия')}</h2><div class="hero-price-panel"><div><span class="price-caption">ТЕКУЩАЯ ЦЕНА</span><div class="hero-price">${money(p.current_price)}</div>${p.regular_price&&Number(p.regular_price)>Number(p.current_price)?`<div class="hero-old-price">Обычная цена <s>${money(p.regular_price)}</s></div>`:''}</div><div class="hero-badges">${disc}${p.promo_label?`<span class="hero-promo">${esc(p.promo_label)}</span>`:''}</div></div><div class="hero-actions">${productUrl?`<a href="${esc(productUrl)}" target="_blank" rel="noopener" class="outline-button">Открыть на сайте ↗</a>`:''}<span class="detail-status ${detailsAvailable?'loaded':'missing'}">${detailsAvailable?'✓ Доп. сведения загружены':'＋ Доп. сведения не загружены'}${q.percent!==undefined?`<span class="detail-status loaded">Полнота применимых данных ${Number(q.percent)}%${q.completed!==undefined?' ('+q.completed+'/'+q.required+')':''}</span>`:''}${q.contradictions?`<span class="detail-status missing">⚠ ${esc(q.contradictions.kind)}: расхождение ${q.contradictions.difference_percent}%</span>`:''}</span>${q.classification_review_required?'<span class="detail-status missing">⚠ Категория товара не определена</span>':''}${catalogMeta.product_class?'<span class="detail-status loaded">'+esc(({food:'Пищевой',pet_food:'Корм для животных',non_food:'Непродовольственный',unknown:'Категория не определена'})[catalogMeta.product_class]||catalogMeta.product_class)+'</span>':''}${productUrl?`<button type="button" class="outline-button detail-refresh-button" data-detail-refresh>Обновить сведения ↻</button>`:''}</div><div class="hero-dates"><div><small>Первое появление</small><strong>${date(p.first_seen_at)}</strong></div><div><small>Последнее наблюдение</small><strong>${date(p.last_seen_at)}</strong></div><div><small>Первый импорт</small><strong>${date(p.first_imported_at)}</strong></div><div><small>Последний импорт</small><strong>${date(p.last_imported_at)}</strong></div></div></div></div>
+    <div class="product-detail-grid"><section class="detail-panel-v11 composition-panel"><div class="detail-heading"><span class="detail-heading-icon">☷</span><div><small>ИНФОРМАЦИЯ О ТОВАРЕ</small><h3>Состав, материалы и описание</h3></div></div>${ext?.description?`<p class="product-description">${esc(ext.description)}</p>`:''}${ext?.composition?`<div class="composition-text"><strong>Пищевые ингредиенты</strong><br>${esc(ext.composition)}</div>`:''}${catalogMeta.materials_text?`<div class="composition-text"><strong>Материалы</strong><br>${esc(catalogMeta.materials_text)}</div>`:''}${!ext?.composition&&!catalogMeta.materials_text?'<div class="no-details compact-no-details">Состав или материалы не найдены на странице.</div>':''}</section><section class="detail-panel-v11 nutrition-panel"><div class="detail-heading"><span class="detail-heading-icon">◉</span><div><small>НА 100 Г / 100 МЛ</small><h3>Пищевая ценность</h3></div></div>${nutrition.length?`<div class="nutrition-grid">${nutrition.map(x=>`<div class="nutrition-item"><strong>${esc(x.value)}</strong><span>${esc(x.label)}</span></div>`).join('')}</div>`:(applicability.nutrition==='not_applicable'?'<div class="no-details compact-no-details">Не применимо к непродовольственному товару.</div>':(applicability.nutrition==='unknown'?'<div class="no-details compact-no-details">Применимость БЖУ не определена: требуется классификация товара.</div>':'<div class="no-details compact-no-details">Пищевая ценность пока не загружена.</div>'))}</section><section class="detail-panel-v11 attributes-panel"><div class="detail-heading"><span class="detail-heading-icon">▤</span><div><small>СВОЙСТВА И ПАРАМЕТРЫ</small><h3>Характеристики товара</h3></div></div>${renderAttributes(attr)}${ext?.details_text?`<details class="raw-details"><summary>Показать полный текст карточки</summary><pre>${esc(ext.details_text)}</pre></details>`:``}</section><section class="detail-panel-v11 dates-panel"><div class="detail-heading"><span class="detail-heading-icon">◷</span><div><small>КОНТРОЛЬ ИСТОРИИ</small><h3>Снимки дополнительных сведений</h3></div></div>${detailHist||'<div class="no-details compact-no-details">Подробные характеристики ещё не импортировались.</div>'}</section></div>
     <section class="detail-section-v11"><div class="section-title-row"><div><small>ДИНАМИКА ЦЕНЫ</small><h3>История стоимости</h3></div><span class="observation-count">${hist.length} наблюдений</span></div><div class="chart-wrap-v11">${drawHistoryChart(histPoints)}</div><div class="history-table-v11">${historyRows||'<div class="no-details">История цены пока пуста.</div>'}</div></section></div>`;
-  bindGallery();const fav=$('[data-modal-favorite]');fav?.addEventListener('click',()=>toggleFavorite(sap,plu,fav.dataset.state!=='1',null));
+  bindGallery();const fav=$('[data-modal-favorite]');fav?.addEventListener('click',()=>toggleFavorite(sap,plu,fav.dataset.state!=='1',null));const refresh=$('[data-detail-refresh]');refresh?.addEventListener('click',async()=>{const tab=window.open('about:blank','_blank');if(!tab){toast('Разрешите всплывающие окна для одиночного обновления карточки');return;}tab.opener=null;try{const req=await post('/api/details/refresh/request',{chain:state.chain,sap_code:p.sap_code,plu:p.plu});const target=new URL(req.product_url);target.hash=new URLSearchParams({'catalog-desk-refresh':req.token}).toString();tab.location.replace(target.href);toast('Открыта карточка PLU '+p.plu+' для обновления сведений');}catch(err){tab.close();toast(err.message||'Не удалось открыть карточку');}});
  }catch(err){$('#product-detail').innerHTML=`<div class="empty-cell">${esc(err.message)}</div>`;}}
 function drawHistoryChart(points){if(!points.length)return '<div class="no-details">Пока нет наблюдений цены.</div>';const W=780,H=205,L=54,R=20,T=20,B=34;if(points.length===1)return `<svg viewBox="0 0 ${W} ${H}" class="history-svg"><text x="${W/2}" y="96" text-anchor="middle" fill="#829184" font-size="13">Один снимок: ${money(points[0].current_price)}</text><circle cx="${W/2}" cy="115" r="5" fill="#4e8c54"/></svg>`;const vals=points.map(x=>Number(x.current_price)),min=Math.min(...vals),max=Math.max(...vals),span=max-min||1;const x=i=>L+i*(W-L-R)/(points.length-1),y=v=>T+(max-v)*(H-T-B)/span;const path=points.map((p,i)=>`${i?'L':'M'}${x(i)},${y(Number(p.current_price))}`).join(' ');return `<svg viewBox="0 0 ${W} ${H}" class="history-svg"><line x1="${L}" y1="${T}" x2="${W-R}" y2="${T}" stroke="#e9eee8"/><line x1="${L}" y1="${H-B}" x2="${W-R}" y2="${H-B}" stroke="#e9eee8"/><text x="${L-8}" y="${T+4}" text-anchor="end" fill="#8b998e" font-size="10">${max.toFixed(2)}</text><text x="${L-8}" y="${H-B+4}" text-anchor="end" fill="#8b998e" font-size="10">${min.toFixed(2)}</text><path d="${path}" fill="none" stroke="#4d8b52" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(Number(p.current_price))}" r="4" fill="#fff" stroke="#4d8b52" stroke-width="2"><title>${date(p.captured_at)} · ${money(p.current_price)}</title></circle>`).join('')}<text x="${L}" y="${H-8}" fill="#8b998e" font-size="10">${date(points[0].captured_at,false)}</text><text x="${W-R}" y="${H-8}" text-anchor="end" fill="#8b998e" font-size="10">${date(points.at(-1).captured_at,false)}</text></svg>`;}
 $('#modal-close').addEventListener('click',()=>$('#product-modal').hidden=true);$('#product-modal').addEventListener('click',e=>{if(e.target===$('#product-modal'))$('#product-modal').hidden=true;});document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#product-modal').hidden=true;});
-document.addEventListener('click',e=>{const nav=e.target.closest('[data-view]');if(nav){e.preventDefault();setView(nav.dataset.view);return;}const goto=e.target.closest('[data-goto]');if(goto){e.preventDefault();setView(goto.dataset.goto);}});$('#refresh-button').addEventListener('click',()=>{const fn={dashboard:loadDashboard,products:loadProducts,search:loadSearch,analytics:loadAnalytics,changes:loadChanges,favorites:loadFavorites,collection:loadCollection}[state.view];fn?.();toast('Данные обновляются…');});$('#mobile-menu').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
+document.addEventListener('click',e=>{const nav=e.target.closest('[data-view]');if(nav){e.preventDefault();setView(nav.dataset.view);return;}const goto=e.target.closest('[data-goto]');if(goto){e.preventDefault();setView(goto.dataset.goto);}});$('#refresh-button').addEventListener('click',()=>{const fn={dashboard:loadDashboard,products:loadProducts,search:loadSearch,analytics:loadAnalytics,changes:loadChanges,favorites:loadFavorites,collection:loadCollection,s24:loadS24}[state.view];fn?.();toast('Данные обновляются…');});$('#mobile-menu').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
 
 async function loadSearch(){const q=$('#search-query')?.value||'';try{const d=await api('/api/search?q='+encodeURIComponent(q));$('#search-body').innerHTML=d.items.length?d.items.map(p=>`<tr><td><div class="product-title">${esc(p.name||'')}</div><div class="product-sub">PLU ${esc(p.plu)}</div></td><td>${esc(storeTitle(p.chain))}</td><td class="price-strong">${money(p.current_price)}</td><td>${esc(p.nutrition?.Белки||'—')}</td><td>${esc(p.nutrition?.Жиры||'—')}</td><td>${p.quality?.percent??'—'}%</td><td>${esc((p.composition||'').slice(0,110))}</td></tr>`).join(''):'<tr><td colspan="7" class="empty-cell">Ничего не найдено. Проверьте формулировку условия.</td></tr>';}catch(err){$('#search-body').innerHTML=`<tr><td colspan="7" class="empty-cell">${esc(err.message)}</td></tr>`;}}
 $('#search-run')?.addEventListener('click',loadSearch);
@@ -237,6 +250,462 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-erro
 async function runCompare(){const plu=($('#compare-plu')?.value||'').trim();if(!plu){toast('Введите PLU');return;}try{const d=await api('/api/compare?plu='+encodeURIComponent(plu));const rows=d.items||[];$('#compare-result').innerHTML=rows.length?rows.map(r=>`<div class="compare-row"><strong>${esc(storeTitle(r.chain))}</strong><span>SAP ${esc(r.sap_code)}</span><span class="compare-price">${money(r.current_price)}</span><span>${r.discount_pct!==null&&r.discount_pct!==undefined?`−${Number(r.discount_pct)}%`:'—'}</span></div>`).join(''):`<div class="empty-inline">PLU ${esc(plu)} не найден ни в одной сети.</div>`;}catch(err){toast(err.message);}}
 $('#compare-run')?.addEventListener('click',runCompare);
 $('#compare-plu')?.addEventListener('keydown',e=>{if(e.key==='Enter')runCompare();});
+
+
+function s24Value(value){
+  if(value===null||value===undefined)return '—';
+  if(typeof value==='object')return JSON.stringify(value);
+  return String(value);
+}
+function s24Status(value){
+  const labels={resolved:'Resolved',pending:'Pending',invalid:'Invalid',committed:'Committed',failed:'Failed',staged:'Staged',unverified:'Unverified',verified_image:'Verified image',verified_not_image:'Not an image',collision:'Collision'};
+  const cls=['resolved','committed','verified_image'].includes(value)?'done':(['pending','unverified','collision','staged'].includes(value)?'pending':'');
+  return '<span class="status-chip '+cls+'">'+esc(labels[value]||value||'—')+'</span>';
+}
+function s24PriceSummary(fields){
+  return fields?.length?fields.map(f=>'<div><b>'+esc(f.field_name)+'</b>: '+esc(s24Value(f.raw_value))+'</div>').join(''):'—';
+}
+function s24CategorySummary(items){
+  return items?.length?items.map(c=>esc(c.label_text||s24Value(c.raw_label))).join(' / '):'—';
+}
+function s24AssetSummary(items){
+  return items?.length?items.map(a=>esc(a.url_classification)+' · '+esc(a.verification_status)).join('<br>'):'—';
+}
+async function loadS24(){
+  const tbody=$('#s24-observations-body');
+  if(tbody)tbody.innerHTML='<tr><td colspan="9" class="empty-cell">Загружаем S24…</td></tr>';
+  try{
+    const params=new URLSearchParams({
+      retailer:$('#s24-retailer-filter')?.value||'all',
+      identity_status:$('#s24-identity-filter')?.value||'all',
+      candidate_status:$('#s24-candidate-filter')?.value||'all',
+      q:$('#s24-query')?.value||'',
+      page:String(state.s24Page),
+      page_size:String(state.s24PageSize)
+    });
+    const result=await Promise.all([
+      api('/api/s24/summary'),
+      api('/api/s24/products?'+params.toString()),
+      api('/api/s24/imports?limit=50')
+    ]);
+    const summary=result[0], listing=result[1], imports=result[2];
+    if(!summary.available){
+      $('#s24-stat-grid').innerHTML='<div class="info-strip"><span>ⓘ</span><div>'+esc(summary.reason||'Схема S24 недоступна.')+'</div></div>';
+      $('#s24-retailers-body').innerHTML='<tr><td colspan="10" class="empty-cell">'+esc(summary.reason||'S24 не установлен')+'</td></tr>';
+      $('#s24-observations-body').innerHTML='<tr><td colspan="9" class="empty-cell">Нет доступной схемы S24.</td></tr>';
+      $('#s24-imports-body').innerHTML='<tr><td colspan="7" class="empty-cell">Нет импортов S24.</td></tr>';
+      $('#s24-observations-total').textContent='0 наблюдений';
+      return;
+    }
+    const t=summary.totals||{};
+    const cards=[
+      [num(t.confirmed_products),'ПОДТВЕРЖДЁННЫЕ ТОВАРЫ','Уникальные ID внутри сети'],
+      [num(t.observations),'НАБЛЮДЕНИЯ','Исходные записи'],
+      [num(t.pending_observations),'PENDING ID','Не объединены с товарами'],
+      [num(t.identity_candidates),'КАНДИДАТЫ ID','Не подтверждены'],
+      [num(t.price_observations),'ЦЕНОВЫЕ ПОЛЯ','Исходные поля без семантики'],
+      [num(t.verified_assets)+' / '+num(t.asset_observations),'ПРОВЕРЕНО / ASSETS','Ссылки не считаются фото']
+    ];
+    $('#s24-stat-grid').innerHTML=cards.map((c,i)=>'<div class="stat-card '+(i===0?'stat-primary':'')+'"><div class="stat-label">'+c[1]+'</div><div class="stat-value">'+c[0]+'</div><div class="stat-foot">'+c[2]+'</div></div>').join('');
+    const retailers=summary.retailers||[];
+    populateS24RetailerFilters(retailers);
+    $('#s24-retailers-body').innerHTML=retailers.map(x=>{
+      const contextLabel=(x.store_contexts||[]).map(s24StoreContextShort).join(' / ');
+      return '<tr><td><strong>'+esc(x.title)+'</strong>'+(contextLabel?'<div class="product-sub">'+esc(contextLabel)+'</div>':'')+'</td><td><code>'+esc(x.retailer_key)+'</code></td><td>'+num(x.committed_imports)+' / '+num(x.import_count)+'</td><td>'+num(x.confirmed_products)+'</td><td>'+num(x.observations)+'</td><td>'+num(x.resolved_observations)+'</td><td>'+num(x.pending_observations)+'</td><td>'+num(x.price_observations)+'</td><td>'+num(x.verified_assets)+' / '+num(x.asset_observations)+'</td><td>'+num(x.identity_candidates)+'</td></tr>';
+    }).join('');
+    const importItems=imports.items||[];
+    $('#s24-import-count').textContent=importItems.length+' записей';
+    $('#s24-imports-body').innerHTML=importItems.length?importItems.map(x=>{
+      const retailer=retailers.find(r=>r.retailer_key===x.retailer_key);
+      const contextLabel=s24StoreContextShort(x.store_context);
+      return '<tr><td>'+esc(retailer?.title||x.retailer_key)+'</td><td>'+esc(x.source_file_name)+(contextLabel?'<div class="product-sub">'+esc(contextLabel)+'</div>':'')+'</td><td><code>'+esc(String(x.source_sha256||'').slice(0,16))+'…</code></td><td>'+num(x.source_record_count)+'</td><td>'+num(x.committed_record_count)+'</td><td>'+s24Status(x.import_status)+'</td><td>'+date(x.imported_at_utc)+'</td></tr>';
+    }).join(''):'<tr><td colspan="7" class="empty-cell">Импортов пока нет.</td></tr>';
+    renderS24Observations(listing);
+    await loadS24CatalogFacets();
+    await loadS24Catalog();
+  }catch(err){
+    if(tbody)tbody.innerHTML='<tr><td colspan="9" class="empty-cell">'+esc(err.message||'Ошибка загрузки S24')+'</td></tr>';
+    toast(err.message||'Ошибка загрузки S24');
+  }
+}
+function renderS24Observations(data){
+  const items=data.items||[];
+  state.s24Total=Number(data.total||0);
+  $('#s24-observations-total').textContent=num(state.s24Total)+' наблюдений';
+  $('#s24-page-info').textContent='Страница '+(data.page||1)+' из '+Math.max(1,data.pages||1);
+  $('#s24-prev-page').disabled=(data.page||1)<=1;
+  $('#s24-next-page').disabled=(data.page||1)>=(data.pages||1);
+  $('#s24-observations-body').innerHTML=items.length?items.map(x=>{
+    return '<tr><td><code>#'+num(x.observation_id)+'</code><div class="product-sub">'+esc(x.source_file_name||'')+'</div></td>'+
+      '<td>'+esc(x.retailer_key)+'</td>'+
+      '<td><strong>'+esc(x.product_name||'Без названия')+'</strong><div class="product-sub">'+esc(x.brand||'')+'</div></td>'+
+      '<td><code>'+esc(x.source_external_product_id||'—')+'</code></td>'+
+      '<td>'+s24Status(x.identity_status)+'</td>'+
+      '<td class="s24-raw-cell">'+s24PriceSummary(x.price_fields)+'</td>'+
+      '<td>'+s24CategorySummary(x.categories)+'</td>'+
+      '<td>'+s24AssetSummary(x.assets)+'</td>'+
+      '<td><button class="outline-button small" data-s24-open="'+Number(x.observation_id)+'">Открыть</button></td></tr>';
+  }).join(''):'<tr><td colspan="9" class="empty-cell">По заданным фильтрам наблюдений нет.</td></tr>';
+}
+async function openS24Observation(id){
+  const panel=$('#s24-observation-detail');
+  $('#s24-detail-title').textContent='Наблюдение #'+id;
+  $('#s24-detail-content').innerHTML='<div class="empty-inline">Загружаем исходную запись…</div>';
+  panel.hidden=false;
+  try{
+    const d=await api('/api/s24/observations/'+encodeURIComponent(id));
+    const rawUrl=safeUrl(d.product_url), imageUrl=safeUrl(d.image_url);
+    const priceRows=(d.price_fields||[]).map(p=>'<tr><td>'+esc(p.field_name)+'</td><td>'+esc(s24Value(p.raw_value))+'</td><td>'+esc(p.value_state)+'</td><td>'+esc(p.semantic_role)+'</td><td>'+esc(p.currency_status)+'</td></tr>').join('');
+    const categoryRows=(d.categories||[]).map(c=>'<tr><td>'+esc(c.source_field)+'</td><td>'+num(c.path_position)+'</td><td>'+esc(c.label_text||s24Value(c.raw_label))+'</td></tr>').join('');
+    const assetRows=(d.assets||[]).map(a=>{
+      const url=safeUrl(a.asset_url);
+      return '<tr><td>'+esc(a.source_field)+'</td><td>'+esc(a.url_classification)+'</td><td>'+esc(a.verification_status)+'</td><td>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Открыть URL</a>':'—')+'</td></tr>';
+    }).join('');
+    const candidateRows=(d.identity_candidates||[]).map(c=>'<tr><td>'+esc(c.candidate_value)+'</td><td>'+esc(c.candidate_source)+'</td><td>'+s24Status(c.candidate_status)+'</td></tr>').join('');
+    const links=(rawUrl?'<a href="'+esc(rawUrl)+'" target="_blank" rel="noopener noreferrer">Страница товара ↗</a>':'<span>Ссылка на товар отсутствует</span>')+
+      (imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения ↗</a>':'<span>URL изображения отсутствует</span>');
+    $('#s24-detail-content').innerHTML=
+      '<div class="s24-detail-grid">'+
+      '<div><small>СЕТЬ</small><strong>'+esc(d.retailer_key)+'</strong></div>'+
+      '<div><small>ИДЕНТИЧНОСТЬ</small>'+s24Status(d.identity_status)+'</div>'+
+      '<div><small>ВНЕШНИЙ ID</small><code>'+esc(d.source_external_product_id||'—')+'</code></div>'+
+      '<div><small>CATALOG PRODUCT ID</small><code>'+esc(d.catalog_product_id??'—')+'</code></div>'+
+      '<div><small>ИМПОРТ</small><span>'+esc(d.source_file_name||'—')+'</span></div>'+
+      '<div><small>НАБЛЮДЕНИЕ</small><span>'+date(d.scraped_at_raw||d.created_at_utc)+'</span></div></div>'+
+      '<div class="s24-link-row">'+links+'</div>'+renderS24StoreContext(d.store_context)+
+      '<h3>Исходные ценовые поля</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>RAW VALUE</th><th>STATE</th><th>SEMANTIC ROLE</th><th>CURRENCY</th></tr></thead><tbody>'+(priceRows||'<tr><td colspan="5">Нет ценовых полей</td></tr>')+'</tbody></table></div>'+
+      '<h3>Категории</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>POSITION</th><th>RAW LABEL</th></tr></thead><tbody>'+(categoryRows||'<tr><td colspan="3">Нет категорийных наблюдений</td></tr>')+'</tbody></table></div>'+
+      '<h3>Активы</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>FIELD</th><th>CLASSIFICATION</th><th>VERIFICATION</th><th>URL</th></tr></thead><tbody>'+(assetRows||'<tr><td colspan="4">Нет asset observations</td></tr>')+'</tbody></table></div>'+
+      '<h3>Кандидаты идентичности</h3><div class="table-scroll"><table class="data-table"><thead><tr><th>CANDIDATE</th><th>SOURCE RULE</th><th>STATUS</th></tr></thead><tbody>'+(candidateRows||'<tr><td colspan="3">Кандидатов нет</td></tr>')+'</tbody></table></div>'+
+      '<h3>Raw JSON source record</h3><pre class="s24-raw-json">'+esc(JSON.stringify(d.raw_record,null,2)||'null')+'</pre>';
+    panel.scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(err){$('#s24-detail-content').innerHTML='<div class="empty-inline">'+esc(err.message)+'</div>';}
+}
+$('#s24-refresh')?.addEventListener('click',()=>{state.s24Page=1;state.s24CatalogPage=1;loadS24();});
+$('#s24-search-button')?.addEventListener('click',()=>{state.s24Page=1;loadS24();});
+$('#s24-query')?.addEventListener('keydown',e=>{if(e.key==='Enter'){state.s24Page=1;loadS24();}});
+$('#s24-retailer-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
+$('#s24-identity-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
+$('#s24-candidate-filter')?.addEventListener('change',()=>{state.s24Page=1;loadS24();});
+$('#s24-prev-page')?.addEventListener('click',()=>{if(state.s24Page>1){state.s24Page--;loadS24();}});
+$('#s24-next-page')?.addEventListener('click',()=>{state.s24Page++;loadS24();});
+$('#s24-detail-close')?.addEventListener('click',()=>{$('#s24-observation-detail').hidden=true;});
+const s24RetailerTitles={auchan:'Ашан',globus:'Глобус',dixy:'Дикси',chizhik:'Чижик',perekrestok:'Перекрёсток','5ka':'Пятёрочка',magnit:'Магнит'};
+function populateS24RetailerFilters(retailers){
+ const options='<option value="all">Все сети</option>'+(retailers||[]).map(r=>{
+  s24RetailerTitles[r.retailer_key]=r.title||r.retailer_key;
+  return '<option value="'+esc(r.retailer_key)+'">'+esc(r.title||r.retailer_key)+'</option>';
+ }).join('');
+ ['#s24-catalog-retailer','#s24-retailer-filter'].forEach(selector=>{
+  const select=$(selector);if(!select)return;
+  const current=select.value||'all';select.innerHTML=options;
+  select.value=(retailers||[]).some(r=>r.retailer_key===current)?current:'all';
+ });
+}
+async function loadS24CatalogFacets(){
+ const retailer=$('#s24-catalog-retailer')?.value||'all';
+ try{
+  const data=await api('/api/s24/catalog/facets?'+new URLSearchParams({retailer,limit:'250'}).toString());
+  if(!data.available)throw new Error(data.reason||'Фильтры S24 недоступны');
+  const category=$('#s24-catalog-category'),brand=$('#s24-catalog-brand');
+  const currentCategory=category.value,currentBrand=brand.value;
+  category.innerHTML='<option value="">Все категории</option>'+(data.categories||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.value)+' · '+num(x.product_count)+'</option>').join('');
+  brand.innerHTML='<option value="">Все бренды</option>'+(data.brands||[]).map(x=>'<option value="'+esc(x.value)+'">'+esc(x.value)+' · '+num(x.product_count)+'</option>').join('');
+  category.value=[...category.options].some(x=>x.value===currentCategory)?currentCategory:'';
+  brand.value=[...brand.options].some(x=>x.value===currentBrand)?currentBrand:'';
+  const hint=$('#s24-facets-hint');
+  if(hint)hint.textContent=(data.categories_truncated||data.brands_truncated)?'Показаны наиболее частые варианты; поиск доступен по всем значениям.':'Фильтры построены по каталогу выбранных сетей.';
+ }catch(err){
+  $('#s24-catalog-category').innerHTML='<option value="">Все категории</option>';
+  $('#s24-catalog-brand').innerHTML='<option value="">Все бренды</option>';
+  const hint=$('#s24-facets-hint');if(hint)hint.textContent=err.message;
+ }
+}
+
+function s24PriceFields(fields){return fields?.length?'<div class="s24-price-field-list">'+fields.map(f=>'<span><b>'+esc(f.field_name)+'</b><i>'+esc(s24Value(f.raw_value))+'</i></span>').join('')+'</div>':'<span class="muted-chip">Нет ценовых полей</span>';}
+function updateS24Selection(){
+ const count=state.s24Selected.length;
+ $('#s24-selected-count').textContent=count?'Выбрано: '+count+' · вручную, без автообъединения':'Выберите 2–6 товаров для сравнения';
+ $('#s24-compare-run').disabled=count<2||count>6;
+ $$('[data-s24-select]').forEach(box=>box.checked=state.s24Selected.includes(Number(box.value)));
+}
+async function loadS24Catalog(){
+ const body=$('#s24-catalog-body');if(!body)return;
+ body.innerHTML='<tr><td colspan="8" class="empty-cell">Загружаем каталог…</td></tr>';
+ const params=new URLSearchParams({retailer:$('#s24-catalog-retailer')?.value||'all',q:$('#s24-catalog-query')?.value||'',category:$('#s24-catalog-category')?.value||'',brand:$('#s24-catalog-brand')?.value||'',sort:$('#s24-catalog-sort')?.value||'recent',page:String(state.s24CatalogPage),page_size:String(state.s24CatalogPageSize)});
+ try{
+  const data=await api('/api/s24/catalog?'+params.toString());
+  state.s24CatalogTotal=Number(data.total||0);
+  $('#s24-catalog-count').textContent=num(state.s24CatalogTotal)+' подтверждённых товаров';
+  $('#s24-catalog-page-info').textContent='Страница '+(data.page||1)+' из '+Math.max(1,data.pages||1);
+  $('#s24-catalog-prev').disabled=(data.page||1)<=1;$('#s24-catalog-next').disabled=(data.page||1)>=(data.pages||1);
+  body.innerHTML=(data.items||[]).length?data.items.map(p=>{
+   const id=Number(p.catalog_product_id),title=p.product_name||'Без названия',retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key;
+   return '<tr><td><input class="s24-product-select" type="checkbox" data-s24-select value="'+id+'" '+(state.s24Selected.includes(id)?'checked':'')+' aria-label="Выбрать '+esc(title)+'"></td>'+
+    '<td><strong>'+esc(retailer)+'</strong><div class="product-sub">'+esc(p.retailer_key)+'</div></td>'+
+    '<td><button class="s24-product-name" data-s24-product="'+id+'">'+esc(title)+'</button><div class="product-sub">'+esc(p.brand||'Без бренда')+'</div></td>'+
+    '<td><code>'+esc(p.external_product_id)+'</code><div class="product-sub">'+esc(p.category_slug||'Без категории')+'</div></td>'+
+    '<td class="s24-catalog-price">'+s24PriceFields(p.price_fields)+'</td><td>'+num(p.observations_count)+'</td><td>'+date(p.scraped_at_raw||p.created_at_utc)+'</td>'+
+    '<td><button class="outline-button small" data-s24-product="'+id+'">Карточка</button></td></tr>';
+  }).join(''):'<tr><td colspan="8" class="empty-cell">Подтверждённых товаров по этим условиям нет.</td></tr>';
+  updateS24Selection();
+ }catch(err){body.innerHTML='<tr><td colspan="8" class="empty-cell">'+esc(err.message||'Ошибка каталога S24')+'</td></tr>';}
+}
+function s24DisplayValue(value){
+ if(value===null)return 'null';
+ if(value===undefined)return '—';
+ if(typeof value==='string')return value===''?'""':value;
+ if(typeof value==='object')return JSON.stringify(value);
+ return String(value);
+}
+function s24MetaTable(rows){
+ return '<div class="s24-meta-table"><table class="data-table"><tbody>'+rows.map(row=>'<tr><th>'+esc(row[0])+'</th><td>'+esc(s24DisplayValue(row[1]))+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function renderS24PriceDetails(fields){
+ if(!fields?.length)return '<div class="empty-inline">В этом наблюдении нет ценовых полей.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ИСХОДНОЕ ПОЛЕ</th><th>ИСХОДНОЕ ЗНАЧЕНИЕ</th><th>СОСТОЯНИЕ</th><th>РАЗБОР</th><th>КАЧЕСТВО</th><th>РОЛЬ</th><th>ВАЛЮТА</th></tr></thead><tbody>'+
+  fields.map(f=>'<tr><td><code>'+esc(f.field_name)+'</code></td><td>'+esc(s24DisplayValue(f.raw_value))+'</td><td>'+esc(s24DisplayValue(f.value_state))+'</td><td>'+esc(s24DisplayValue(f.parse_status))+(f.parsed_decimal_text!==null&&f.parsed_decimal_text!==undefined?'<div class="product-sub">'+esc(f.parsed_decimal_text)+'</div>':'')+'</td><td>'+esc(s24DisplayValue(f.value_quality))+'</td><td>'+esc(s24DisplayValue(f.semantic_role))+'</td><td>'+esc(s24DisplayValue(f.currency_code))+'<div class="product-sub">'+esc(s24DisplayValue(f.currency_status))+'</div></td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24CategoryDetails(categories){
+ if(!categories?.length)return '<div class="empty-inline">В этом наблюдении нет отдельных записей категорий.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ПОЛЕ ИСТОЧНИКА</th><th>ПОЗИЦИЯ</th><th>МЕТКА</th><th>ИСХОДНАЯ МЕТКА JSON</th></tr></thead><tbody>'+
+  categories.map(c=>'<tr><td><code>'+esc(c.source_field)+'</code></td><td>'+num(c.path_position)+'</td><td>'+esc(s24DisplayValue(c.label_text))+'</td><td><code>'+esc(s24DisplayValue(c.raw_label))+'</code></td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24AssetDetails(assets){
+ if(!assets?.length)return '<div class="empty-inline">В этом наблюдении нет записей об активах.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ПОЛЕ ИСТОЧНИКА</th><th>URL</th><th>КЛАССИФИКАЦИЯ</th><th>МЕТОД</th><th>ПРОВЕРКА</th></tr></thead><tbody>'+
+  assets.map(a=>{
+   const href=a.asset_url?safeUrl(a.asset_url):'';
+   const url=href?'<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(a.asset_url)+'</a>':esc(s24DisplayValue(a.asset_url));
+   return '<tr><td><code>'+esc(a.source_field)+'</code></td><td class="s24-url-cell">'+url+'</td><td>'+esc(a.url_classification)+'</td><td>'+esc(a.classification_method)+'</td><td>'+esc(a.verification_status)+'</td></tr>';
+  }).join('')+
+  '</tbody></table></div><p class="s24-detail-note">Ссылки не загружаются интерфейсом. Статус unverified не означает, что URL ведёт на изображение.</p>';
+}
+function renderS24CandidateDetails(candidates){
+ if(!candidates?.length)return '<div class="empty-inline">Для этого наблюдения кандидаты идентификации не зарегистрированы.</div>';
+ return '<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>ЗНАЧЕНИЕ КАНДИДАТА</th><th>ИСТОЧНИК</th><th>СТАТУС</th><th>ДОБАВЛЕН</th></tr></thead><tbody>'+
+  candidates.map(c=>'<tr><td><code>'+esc(c.candidate_value)+'</code></td><td>'+esc(c.candidate_source)+'</td><td>'+esc(c.candidate_status)+'</td><td>'+date(c.created_at_utc)+'</td></tr>').join('')+
+  '</tbody></table></div>';
+}
+function renderS24RawPayload(raw){
+ if(raw===null||raw===undefined)return '<div class="empty-inline">Исходная JSON-запись отсутствует.</div>';
+ let pretty;
+ try{pretty=JSON.stringify(raw,null,2);}catch(_){pretty=s24DisplayValue(raw);}
+ const fields=raw&&typeof raw==='object'&&!Array.isArray(raw)?Object.entries(raw):[];
+ const table=fields.length?'<div class="table-scroll"><table class="data-table s24-detail-data-table"><thead><tr><th>КЛЮЧ ИСХОДНОГО JSON</th><th>ТИП</th><th>ЗНАЧЕНИЕ</th></tr></thead><tbody>'+
+  fields.map(([key,value])=>'<tr><td><code>'+esc(key)+'</code></td><td>'+esc(value===null?'null':Array.isArray(value)?'array':typeof value)+'</td><td class="s24-raw-value">'+esc(s24DisplayValue(value))+'</td></tr>').join('')+
+  '</tbody></table></div>':'';
+ return table+'<details class="s24-json-details"><summary>Показать полный исходный JSON</summary><pre>'+esc(pretty)+'</pre></details>';
+}
+function s24StoreContextShort(context){
+ if(!context)return '';
+ return [context.store_name,context.address,'ТТ '+(context.source_store_code||'')].filter(Boolean).join(' · ');
+}
+function renderS24StoreContext(context){
+ if(!context)return '';
+ const rows=[
+  ['Код торговой точки в источнике',context.source_store_code],
+  ['Исходное поле',context.source_field],
+  ['Тип значения в источнике',context.source_store_code_type],
+  ['Наименование ТТ (справочник)',context.store_name],
+  ['Адрес (справочник)',context.address],
+  ['Код РЦ (справочник)',context.regional_center_code],
+  ['SHA-256 подтверждённого snapshot',context.source_sha256],
+  ['Записей в snapshot',context.source_record_count],
+  ['Справочные сведения проверены',context.reference_checked_on]
+ ];
+ const references=(context.reference_sources||[]).map(source=>{
+  const url=safeUrl(source.url);
+  return url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.label)+' ↗</a>':'';
+ }).filter(Boolean).join('');
+ return '<section class="s24-store-context"><h4>Контекст торговой точки</h4>'+
+  '<p class="s24-detail-note">'+esc(context.scope_note||'')+'</p>'+
+  s24MetaTable(rows)+(references?'<div class="s24-link-row">'+references+'</div>':'')+'</section>';
+}
+function renderS24ObservationDetail(o,index){
+ const observationDate=o.scraped_at_raw||o.scraped_at_utc||o.created_at_utc;
+ const sourceRows=[
+  ['ID наблюдения',o.observation_id],
+  ['Статус идентичности',o.identity_status],
+  ['Сеть в исходной записи',o.source_retailer_label],
+  ['Исходное поле внешнего ID',o.source_external_id_field],
+  ['Тип внешнего ID в источнике',o.source_external_id_type],
+  ['Внешний ID из источника',o.source_external_product_id],
+  ['Исходное значение внешнего ID (JSON)',o.source_external_id_raw_json],
+  ['Дата снимка как в источнике',o.scraped_at_raw],
+  ['Дата снимка UTC',o.scraped_at_utc],
+  ['Статус даты снимка',o.scraped_at_status],
+  ['Создано в хранилище UTC',o.created_at_utc]
+ ];
+ const importRows=[
+  ['ID импорта',o.import_id],
+  ['Файл источника',o.source_file_name],
+  ['Статус импорта',o.import_status],
+  ['Время импорта UTC',o.imported_at_utc],
+  ['SHA-256 источника',o.source_sha256],
+  ['Строк в исходном файле',o.source_record_count],
+  ['Индекс записи (с нуля)',o.source_record_index]
+ ];
+ return '<details class="s24-observation-card" '+(index===0?'open':'')+'><summary><span class="s24-observation-summary-main"><strong>Наблюдение #'+num(o.observation_id)+'</strong><span>'+esc(date(observationDate))+'</span></span><span class="s24-observation-summary-meta"><span>'+esc(o.source_file_name||'Источник не указан')+'</span><span>'+num(o.price_fields?.length||0)+' ценовых полей</span><span>'+num(o.categories?.length||0)+' категорий</span><span>'+num(o.assets?.length||0)+' активов</span></span></summary>'+
+  '<div class="s24-observation-content">'+
+   renderS24StoreContext(o.store_context)+
+   '<section><h4>Идентичность и исходные временные отметки</h4>'+s24MetaTable(sourceRows)+'</section>'+
+   '<section><h4>Происхождение импорта</h4>'+s24MetaTable(importRows)+'</section>'+
+   '<section><h4>Ценовые поля источника ('+num(o.price_fields?.length||0)+')</h4>'+renderS24PriceDetails(o.price_fields)+'</section>'+
+   '<section><h4>Категорийные наблюдения ('+num(o.categories?.length||0)+')</h4>'+renderS24CategoryDetails(o.categories)+'</section>'+
+   '<section><h4>Активы и ссылки ('+num(o.assets?.length||0)+')</h4>'+renderS24AssetDetails(o.assets)+'</section>'+
+   '<section><h4>Кандидаты идентичности ('+num(o.identity_candidates?.length||0)+')</h4>'+renderS24CandidateDetails(o.identity_candidates)+'</section>'+
+   '<section><h4>Исходные поля записи</h4>'+renderS24RawPayload(o.raw_record)+'</section>'+
+  '</div></details>';
+}
+function renderS24DixyDetailObservation(o,index){
+ const raw=o.raw_record||{};
+ const sourceUrl=o.source_product_url?safeUrl(o.source_product_url):'';
+ const provenance=[
+  ['ID detail-наблюдения',o.detail_observation_id],
+  ['Статус записи',o.detail_record_state==='enriched'?'Есть дополнительные поля':'Только ID / URL / дата'],
+  ['Внешний ID источника',o.source_external_product_id],
+  ['Тип внешнего ID',o.source_external_id_type],
+  ['Исходное значение ID (JSON)',o.source_external_id_raw_json],
+  ['Дата снимка как в источнике',o.scraped_at_raw],
+  ['Дата снимка UTC',o.scraped_at_utc],
+  ['Статус даты снимка',o.scraped_at_status],
+  ['Создано в хранилище UTC',o.created_at_utc],
+  ['Файл источника',o.source_file_name],
+  ['SHA-256 источника',o.source_sha256],
+  ['Строк в исходном файле',o.source_record_count],
+  ['Индекс записи (с нуля)',o.source_record_index],
+  ['Статус импорта',o.import_status],
+  ['Время импорта UTC',o.imported_at_utc],
+  ['Всего строк импорта',o.committed_record_count],
+  ['Строк с detail-полями в импорте',o.enriched_record_count],
+  ['Строк только с ID/URL/датой',o.identity_only_record_count]
+ ];
+ const fields=[
+  ['Название из detail-источника','name'],
+  ['Описание из detail-источника','description'],
+  ['Бренд','brand'],
+  ['SKU','sku'],
+  ['Цена (исходное поле)','price'],
+  ['Валюта, объявленная источником','price_currency'],
+  ['Breadcrumbs (исходный массив)','breadcrumbs'],
+  ['Рейтинг (исходное значение)','rating'],
+  ['Количество отзывов','reviews_count'],
+  ['Количество магазинов','stores_count']
+ ].filter(([,key])=>Object.prototype.hasOwnProperty.call(raw,key));
+ const sourceLink=sourceUrl?'<div class="s24-link-row"><a href="'+esc(sourceUrl)+'" target="_blank" rel="noopener noreferrer">Страница Dixy из detail-источника ↗</a></div>':'';
+ const detailFields=fields.length
+  ?s24MetaTable(fields.map(([label,key])=>[label,raw[key]]))
+  :'<div class="empty-inline">Дополнительные поля в этой исходной записи отсутствуют.</div>';
+ const stateNote=o.detail_record_state==='enriched'
+  ?'<p class="s24-detail-note">Отдельный снимок detail-источника. Значения показаны как получены; каталог и его основное название не перезаписываются.</p>'
+  :'<p class="s24-detail-note">В этой записи присутствуют только идентификатор, URL и временная отметка. Это не считается обогащённой карточкой.</p>';
+ return '<details class="s24-detail-observation-card" '+(index===0?'open':'')+'><summary><span class="s24-observation-summary-main"><strong>Detail-наблюдение #'+num(o.detail_observation_id)+'</strong><span>'+esc(date(o.scraped_at_raw||o.scraped_at_utc||o.created_at_utc))+'</span></span><span class="s24-observation-summary-meta"><span>'+esc(o.detail_record_state==='enriched'?'Дополнительные поля':'Только ID / URL / дата')+'</span><span>'+esc(o.source_file_name||'Источник не указан')+'</span></span></summary>'+
+  '<div class="s24-observation-content">'+stateNote+
+   '<section><h4>Происхождение detail-снимка</h4>'+s24MetaTable(provenance)+'</section>'+
+   (fields.length?'<section><h4>Исходные detail-поля</h4>'+detailFields+'</section>':'')+
+   sourceLink+
+   '<section><h4>Полный исходный JSON</h4>'+renderS24RawPayload(raw)+'</section>'+
+  '</div></details>';
+}
+function renderS24ProductDetail(data){
+ const p=data.product||{},rows=data.observations||[],latest=rows[0]||{};
+ const retailer=s24RetailerTitles[p.retailer_key]||p.retailer_key||'—';
+ const title=latest.product_name||'Товар без названия';
+ const brand=latest.brand||'Не указано в источнике';
+ const productUrl=latest.product_url?safeUrl(latest.product_url):'',imageUrl=latest.image_url?safeUrl(latest.image_url):'';
+ $('#s24-catalog-detail-title').textContent=title+' · '+retailer;
+ const overview=[
+  ['Сеть',retailer],
+  ['Подтверждённый ID',p.external_product_id],
+  ['Тип ID при создании',p.first_external_id_type],
+  ['Бренд в последнем наблюдении',brand],
+  ['Единица измерения из источника',latest.uom],
+  ['Category slug',latest.category_slug],
+  ['Category ID',latest.category_id],
+  ['Исходный тип external ID',latest.source_external_id_type],
+  ['Поле external ID',latest.source_external_id_field],
+  ['Всего подтверждённых наблюдений',data.observations_total],
+  ['Первое появление UTC',p.first_seen_at_utc],
+  ['Последнее появление UTC',p.last_seen_at_utc]
+ ];
+ const links='<div class="s24-link-row">'+
+  (productUrl?'<a href="'+esc(productUrl)+'" target="_blank" rel="noopener noreferrer">Страница товара в источнике ↗</a>':'<span>Страница товара в источнике отсутствует</span>')+
+  (imageUrl?'<a href="'+esc(imageUrl)+'" target="_blank" rel="noopener noreferrer">URL изображения (не проверен) ↗</a>':'<span>URL изображения отсутствует</span>')+
+  '</div>';
+ const observationHistory=rows.length?rows.map((o,index)=>renderS24ObservationDetail(o,index)).join(''):'<div class="empty-inline">Подтверждённые наблюдения не найдены.</div>';
+ const detailRows=data.detail_observations||[];
+ const dixyDetailSection=p.retailer_key==='dixy'&&data.detail_stream_available
+  ?'<section class="s24-detail-enrichment"><div class="s24-history-section-head"><div><h3>Дополнительные сведения Dixy</h3><p class="panel-subtitle">Отдельный detail-поток; '+num(detailRows.length)+' последних записей из '+num(data.detail_observations_total||0)+'. Он не изменяет исходную историю каталога и идентичность товара.</p></div></div>'+
+    (detailRows.length?detailRows.map((o,index)=>renderS24DixyDetailObservation(o,index)).join(''):'<div class="empty-inline">В хранилище пока нет detail-наблюдений для этого товара.</div>')+'</section>'
+  :'';
+ $('#s24-catalog-detail-content').innerHTML=
+  '<section class="s24-product-overview"><h3>Сведения о товаре</h3><p class="s24-detail-note">Поля ниже отражают последний доступный снимок источника и сохранённую идентичность внутри выбранной сети. Пустые значения не восстанавливаются предположениями.</p>'+
+  '<div class="s24-detail-grid">'+overview.map(row=>'<div><small>'+esc(row[0])+'</small><strong>'+esc(s24DisplayValue(row[1]))+'</strong></div>').join('')+'</div>'+links+'</section>'+
+  dixyDetailSection+
+  '<section class="s24-observation-history"><div class="s24-history-section-head"><div><h3>История исходных наблюдений</h3><p class="panel-subtitle">Показаны последние '+num(rows.length)+' из '+num(data.observations_total||0)+' подтверждённых наблюдений. Самое новое наблюдение раскрыто; остальные можно открыть отдельно.</p></div></div>'+
+  (rows.length?observationHistory:'<div class="empty-inline">История отсутствует.</div>')+'</section>';
+ $('#s24-catalog-product-detail').hidden=false;
+ $('#s24-catalog-product-detail').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function openS24CatalogProduct(id){
+ $('#s24-catalog-product-detail').hidden=false;$('#s24-catalog-detail-title').textContent='Загрузка карточки…';$('#s24-catalog-detail-content').innerHTML='<div class="empty-inline">Читаем подтверждённый ID и историю…</div>';
+ try{const d=await api('/api/s24/catalog/'+encodeURIComponent(id));if(!d.available)throw new Error(d.reason||'Каталог S24 недоступен');renderS24ProductDetail(d);}
+ catch(err){$('#s24-catalog-detail-content').innerHTML='<div class="empty-inline">'+esc(err.message)+'</div>';}
+}
+function renderS24Compare(data){
+ const items=data.items||[];
+ $('#s24-compare-content').innerHTML='<div class="info-strip s24-manual-note"><span>ⓘ</span><div>Сравнение сформировано из выбранных вручную записей. Система не подтверждает их эквивалентность между сетями.</div></div>'+
+  '<div class="table-scroll"><table class="data-table s24-compare-table"><thead><tr><th>СЕТЬ</th><th>ТОВАР</th><th>ВНЕШНИЙ ID</th><th>НАБЛЮДЕНИЙ</th><th>ИСХОДНЫЕ ЦЕНОВЫЕ ПОЛЯ</th><th>ИСТОЧНИК</th></tr></thead><tbody>'+
+  items.map(p=>'<tr><td><strong>'+esc(s24RetailerTitles[p.retailer_key]||p.retailer_key)+'</strong></td><td>'+esc(p.product_name||'Без названия')+'<div class="product-sub">'+esc(p.brand||'')+'</div></td><td><code>'+esc(p.external_product_id)+'</code></td><td>'+num(p.observations_count)+'</td><td>'+s24PriceFields(p.price_fields)+'</td><td>'+(safeUrl(p.product_url)?'<a href="'+esc(safeUrl(p.product_url))+'" target="_blank" rel="noopener noreferrer">Открыть ↗</a>':'—')+'</td></tr>').join('')+
+  '</tbody></table></div>';
+ $('#s24-compare-panel').hidden=false;$('#s24-compare-panel').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function compareS24Selected(){
+ if(state.s24Selected.length<2||state.s24Selected.length>6)return;
+ try{const d=await api('/api/s24/compare?ids='+encodeURIComponent(state.s24Selected.join(',')));if(!d.available)throw new Error(d.reason||'Сравнение недоступно');renderS24Compare(d);}
+ catch(err){toast(err.message||'Не удалось сравнить товары');}
+}
+function setS24Selected(id,enabled){
+ id=Number(id);if(enabled){if(state.s24Selected.length>=6){toast('Можно сравнить не более шести товаров');return;}if(!state.s24Selected.includes(id))state.s24Selected.push(id);}
+ else state.s24Selected=state.s24Selected.filter(value=>value!==id);
+ updateS24Selection();
+}
+let s24CatalogSearchTimer=null;
+function runS24CatalogSearch(){state.s24CatalogPage=1;loadS24Catalog();}
+$('#s24-catalog-search')?.addEventListener('click',runS24CatalogSearch);
+$('#s24-catalog-query')?.addEventListener('input',()=>{
+ clearTimeout(s24CatalogSearchTimer);
+ s24CatalogSearchTimer=setTimeout(runS24CatalogSearch,250);
+});
+$('#s24-catalog-query')?.addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(s24CatalogSearchTimer);runS24CatalogSearch();}});
+$('#s24-catalog-retailer')?.addEventListener('change',async()=>{state.s24CatalogPage=1;await loadS24CatalogFacets();loadS24Catalog();});
+['s24-catalog-category','s24-catalog-brand','s24-catalog-sort'].forEach(id=>$('#'+id)?.addEventListener('change',runS24CatalogSearch));
+$('#s24-catalog-page-size')?.addEventListener('change',e=>{state.s24CatalogPageSize=Number(e.target.value)||50;runS24CatalogSearch();});
+$('#s24-catalog-reset')?.addEventListener('click',async()=>{
+ $('#s24-catalog-retailer').value='all';$('#s24-catalog-query').value='';
+ $('#s24-catalog-sort').value='recent';$('#s24-catalog-page-size').value='50';
+ state.s24CatalogPageSize=50;state.s24CatalogPage=1;
+ await loadS24CatalogFacets();
+ $('#s24-catalog-category').value='';$('#s24-catalog-brand').value='';
+ state.s24Selected=[];updateS24Selection();$('#s24-compare-panel').hidden=true;
+ loadS24Catalog();
+});
+$('#s24-catalog-prev')?.addEventListener('click',()=>{if(state.s24CatalogPage>1){state.s24CatalogPage--;loadS24Catalog();}});
+$('#s24-catalog-next')?.addEventListener('click',()=>{if(state.s24CatalogPage<Math.ceil(state.s24CatalogTotal/state.s24CatalogPageSize)){state.s24CatalogPage++;loadS24Catalog();}});
+$('#s24-compare-run')?.addEventListener('click',compareS24Selected);
+$('#s24-compare-clear')?.addEventListener('click',()=>{state.s24Selected=[];updateS24Selection();$('#s24-compare-panel').hidden=true;});
+$('#s24-compare-close')?.addEventListener('click',()=>{$('#s24-compare-panel').hidden=true;});
+$('#s24-catalog-detail-close')?.addEventListener('click',()=>{$('#s24-catalog-product-detail').hidden=true;});
+document.addEventListener('change',e=>{const box=e.target.closest('[data-s24-select]');if(box)setS24Selected(box.value,box.checked);});
+document.addEventListener('click',e=>{const button=e.target.closest('[data-s24-product]');if(button)openS24CatalogProduct(button.dataset.s24Product);});
+
+document.addEventListener('click',e=>{
+  const open=e.target.closest('[data-s24-open]');
+  if(open)openS24Observation(open.dataset.s24Open);
+});
 
 initStoreSwitch().finally(()=>setView('dashboard'));
 

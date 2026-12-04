@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Локальный интерфейс каталога Пятёрочки (V14.0, Python stdlib + чистый JS + контролируемый batch enrichment).
+"""Локальный интерфейс Catalog Desk V16.1.0 (Python stdlib + чистый JS + одиночное и пакетное обогащение).
 
 Запуск: python catalog_ui_server_v14.py
 Открывается только на 127.0.0.1, без внешних CDN и npm.
@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import mimetypes
 import os
 import re
+import secrets
 import subprocess
 import shutil
 import sys
 import threading
 import time
+import uuid
 import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +41,21 @@ from catalog_config import (
     validate_chain_url,
 )
 from catalog_migrations import backup_before_v15, migrate_v9_to_v10
+from s23_api_security import parse_json_object, validate_local_request
+from s24.read_model_v1 import (
+    get_summary as s24_summary,
+    list_observations as s24_observations,
+    get_observation as s24_observation,
+    list_imports as s24_imports,
+    list_confirmed_products as s24_catalog,
+    list_catalog_facets as s24_catalog_facets,
+    get_confirmed_product as s24_catalog_product,
+    compare_confirmed_products as s24_compare_products,
+)
+from product_data_policy_v17 import (
+    PRODUCT_CLASSES, applicability_for, calculate_completeness,
+    classify_product, composition_destination, is_food_classification,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "ui_v14"
@@ -51,6 +69,11 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 # Обратная совместимость V14: сеть по умолчанию. В V15 заменится на
 # список разрешённых SAP через catalog_config (CD-002).
 EXPECTED_SAP = get_store(DEFAULT_CHAIN)["default_sap"]
+
+# V16: one-time, short-lived requests for refreshing exactly one product.
+_DETAIL_REFRESH_LOCK = threading.Lock()
+_DETAIL_REFRESH_REQUESTS: dict[str, dict] = {}
+_DETAIL_REFRESH_TTL_SECONDS = 600
 
 
 def stores_data() -> list[dict]:
@@ -168,8 +191,10 @@ def search_products(params: dict) -> dict:
             attrs = {}
         if not isinstance(nutrition, dict): nutrition = {}
         if not isinstance(attrs, dict): attrs = {}
-        composition = str(item.get("composition") or "")
-        text = str(item.get("details_text") or "")
+        meta = attrs.get("_catalog_meta") if isinstance(attrs.get("_catalog_meta"), dict) else {}
+        food_composition = is_food_classification(meta.get("product_class"), item.get("categories") or "")
+        composition = str(item.get("composition") or "") if food_composition else ""
+        text = str(item.get("details_text") or "") if food_composition else ""
         ok = True
         if conditions.get("min_protein") is not None and float(nutrition.get("Белки") or 0) < conditions["min_protein"]:
             ok = False
@@ -183,9 +208,11 @@ def search_products(params: dict) -> dict:
             ok = False
         if conditions.get("ingredient"):
             needle = conditions["ingredient"].lower()
-            if needle not in composition.lower() and needle not in text.lower():
+            if not food_composition or (needle not in composition.lower() and needle not in text.lower()):
                 ok = False
-        if conditions.get("sugar_free") and re.search(r"сахар|сахароз|глюкоз|фруктоз", composition + " " + text, re.I):
+        if conditions.get("sugar_free") and (
+            not food_composition or re.search(r"сахар|сахароз|глюкоз|фруктоз", composition + " " + text, re.I)
+        ):
             ok = False
         if conditions.get("min_shelf_days") is not None:
             days = _parse_days(str(attrs.get("Срок хранения") or attrs.get("Срок годности") or ""))
@@ -210,7 +237,8 @@ def ingredients_data(params: dict) -> dict:
     conn = connect_db()
     try:
         rows = conn.execute("""
-            SELECT p.sap_code,p.plu,p.name,p.current_price,p.product_url,d.composition
+            SELECT p.sap_code,p.plu,p.name,p.current_price,p.product_url,p.categories,
+                   d.composition,d.attributes_json
             FROM products p JOIN product_details d
               ON d.chain=p.chain AND d.sap_code=p.sap_code AND d.plu=p.plu
             WHERE p.chain=? AND d.composition IS NOT NULL AND d.composition!=''
@@ -225,6 +253,13 @@ def ingredients_data(params: dict) -> dict:
     }
     items = []
     for row in rows:
+        try:
+            attrs = json.loads(row["attributes_json"] or "{}")
+        except Exception:
+            attrs = {}
+        meta = attrs.get("_catalog_meta") if isinstance(attrs, dict) and isinstance(attrs.get("_catalog_meta"), dict) else {}
+        if not is_food_classification(meta.get("product_class"), row["categories"] or ""):
+            continue
         composition = str(row["composition"] or "")
         if needle and needle.lower() not in composition.lower():
             continue
@@ -585,7 +620,7 @@ def has_complete_nutrition(value) -> bool:
 
 
 def quality_fields(row: dict) -> dict:
-    """Индикатор полноты карточки: 8 полей + источник + противоречия."""
+    """Category-aware completeness; N/A fields are excluded, unknown class is never 100%."""
     text = str(row.get("details_text") or "")
     attrs = row.get("attributes", row.get("attributes_json"))
     if isinstance(attrs, str):
@@ -601,18 +636,30 @@ def quality_fields(row: dict) -> dict:
         except Exception:
             nutrition = {}
     nutrition = nutrition if isinstance(nutrition, dict) else {}
-    composition = row.get("composition") or recover_composition_from_text(text)
+    meta = attrs.get("_catalog_meta") if isinstance(attrs.get("_catalog_meta"), dict) else {}
+    classification = meta.get("product_class")
+    if classification not in PRODUCT_CLASSES:
+        classification = classify_product(categories=row.get("categories") or row.get("category") or "")["product_class"]
+    applicability = meta.get("field_applicability")
+    if not isinstance(applicability, dict):
+        applicability = applicability_for(classification)
+    raw_composition = row.get("composition") or recover_composition_from_text(text)
+    composition = raw_composition if is_food_classification(classification) else None
+    materials = meta.get("materials_text") if classification == "non_food" else None
     description = row.get("description") or recover_description_from_text(text)
-    fields = {
-        "название": bool(row.get("name") or row.get("product_name")),
-        "цена": row.get("current_price") is not None,
-        "фото": bool(row.get("image_url")),
-        "состав": bool(composition),
-        "БЖУ": has_complete_nutrition(nutrition),
-        "вес": bool(attrs.get("Вес") or attrs.get("Масса нетто") or attrs.get("Объем") or attrs.get("Объём")),
-        "срок хранения": bool(attrs.get("Срок хранения") or attrs.get("Срок годности")),
-        "бренд": bool(attrs.get("Бренд")),
-    }
+    weight = attrs.get("Вес") or attrs.get("Масса нетто") or attrs.get("Объем") or attrs.get("Объём")
+    shelf_life = attrs.get("Срок хранения") or attrs.get("Срок годности")
+    policy = calculate_completeness(classification, {
+        "name": row.get("name") or row.get("product_name"),
+        "price": row.get("current_price"),
+        "image": row.get("image_url"),
+        "ingredients": composition,
+        "nutrition": nutrition if has_complete_nutrition(nutrition) else None,
+        "materials": materials,
+        "weight": weight,
+        "shelf_life": shelf_life,
+        "brand": attrs.get("Бренд"),
+    }, applicability)
     sources = {}
     if not row.get("composition") and composition:
         sources["состав"] = "анализ текста карточки"
@@ -620,14 +667,28 @@ def quality_fields(row: dict) -> dict:
         sources["описание"] = "анализ текста карточки"
     if not row.get("nutrition_json") and nutrition:
         sources["БЖУ"] = "анализ текста карточки"
+    legacy_fields = {
+        "название": policy["fields"]["name"]["status"] == "captured",
+        "цена": policy["fields"]["price"]["status"] == "captured",
+        "фото": policy["fields"]["image"]["status"] == "captured",
+        "состав": policy["fields"]["ingredients"]["status"] == "captured",
+        "материалы": policy["fields"]["materials"]["status"] == "captured",
+        "БЖУ": policy["fields"]["nutrition"]["status"] == "captured",
+        "вес": policy["fields"]["weight"]["status"] == "captured",
+        "срок хранения": policy["fields"]["shelf_life"]["status"] == "captured",
+        "бренд": policy["fields"]["brand"]["status"] == "captured",
+    }
     return {
-        "percent": round(sum(fields.values()) / len(fields) * 100),
-        "fields": fields,
+        "percent": policy["percent"], "completed": policy["completed"],
+        "required": policy["required"], "product_class": classification,
+        "classification_review_required": policy["classification_review_required"],
+        "fields": legacy_fields, "field_status": policy["fields"],
         "sources": sources,
         "contradictions": weight_contradictions(
             str(row.get("name") or row.get("product_name") or ""), attrs
         ),
-        "disclaimer": "Анализ текста состава, не лабораторная проверка продукта.",
+        "disclaimer": "Полнота учитывает только обязательные применимые поля; N/A исключается из знаменателя. Анализ состава эвристический, не лабораторная проверка продукта.",
+        "policy_version": policy["policy_version"],
     }
 
 
@@ -1202,6 +1263,7 @@ def product_detail(params: dict) -> dict:
             for key in ("nutrition_json", "attributes_json"):
                 try: extended[key.removesuffix("_json")] = json.loads(extended.get(key) or "{}")
                 except Exception: extended[key.removesuffix("_json")] = {}
+            extended["catalog_metadata"] = (extended.get("attributes") or {}).get("_catalog_meta", {})
         detail_history = []
         if d:
             for row in conn.execute("""
@@ -1314,6 +1376,90 @@ def persist_page_metadata() -> None:
         conn.close()
 
 
+def _prepare_product_semantics(prod: dict, nutrition: dict, attrs: dict, details_text: str) -> tuple[str | None, str | None, dict, dict]:
+    """Normalize generic retailer composition into ingredients or materials and retain provenance."""
+    attrs = dict(attrs or {})
+    supplied_meta = prod.get("catalog_metadata") if isinstance(prod.get("catalog_metadata"), dict) else {}
+    classification = prod.get("product_class") or supplied_meta.get("product_class")
+    taxonomy = prod.get("category_path") or prod.get("categories") or supplied_meta.get("category_path") or ""
+    inferred = classify_product(categories=taxonomy)
+    if classification not in PRODUCT_CLASSES:
+        classification = inferred["product_class"]
+    basis = supplied_meta.get("classification_basis") or prod.get("classification_basis") or inferred["classification_basis"]
+    confidence = supplied_meta.get("classification_confidence", prod.get("classification_confidence", inferred["classification_confidence"]))
+    applicability = prod.get("field_applicability") or supplied_meta.get("field_applicability")
+    if not isinstance(applicability, dict):
+        applicability = applicability_for(classification)
+    source_composition = prod.get("composition") or recover_composition_from_text(details_text)
+    destination = composition_destination(classification, prod.get("composition_source_label") or "Состав")
+    ingredients = (prod.get("ingredients") or source_composition) if classification in {"food", "pet_food"} else None
+    materials = (prod.get("materials") or supplied_meta.get("materials_text") or source_composition) if classification == "non_food" else None
+    unclassified = source_composition if classification == "unknown" else None
+    extraction_status = {
+        "classification": "captured" if classification != "unknown" else "not_found",
+        "name": "captured" if prod.get("name") else "not_found",
+        "price": "captured" if prod.get("current_price") is not None else "not_found",
+        "image": "captured" if prod.get("image_url") else "not_found",
+        "ingredients": "captured" if ingredients else ("not_applicable" if applicability.get("ingredients") == "not_applicable" else "not_found"),
+        "materials": "captured" if materials else ("not_applicable" if applicability.get("materials") == "not_applicable" else "not_found"),
+        "nutrition": "captured" if has_complete_nutrition(nutrition) else ("not_applicable" if applicability.get("nutrition") == "not_applicable" else "not_found"),
+        "weight": "captured" if any(attrs.get(k) for k in ("Вес", "Масса нетто", "Объем", "Объём")) else "not_found",
+        "shelf_life": "not_applicable" if applicability.get("shelf_life") == "not_applicable" else ("captured" if attrs.get("Срок хранения") or attrs.get("Срок годности") else "not_found"),
+        "brand": "captured" if attrs.get("Бренд") else "not_found",
+        "description": "captured" if (prod.get("description") or recover_description_from_text(details_text)) else "not_found",
+    }
+    source_url = prod.get("product_url") or prod.get("source_url")
+    captured_at = prod.get("captured_at") or None
+    collection_mode = str(prod.get("collection_mode") or "")
+    extraction_method = (
+        "visible_dom" if "visible-current-page-dom-only" in collection_mode
+        else "payload"
+    )
+    source_fields = {
+        "classification": "category_path",
+        "name": "name",
+        "price": "current_price",
+        "image": "image_url",
+        "ingredients": "composition_or_details_text",
+        "materials": "materials_or_details_text",
+        "nutrition": "nutrition_or_details_text",
+        "weight": "attributes",
+        "shelf_life": "attributes",
+        "brand": "attributes",
+        "description": "description_or_details_text",
+    }
+    field_provenance = {
+        field: {
+            "status": status,
+            "scope": "value" if status == "captured" else "attempt_context",
+            "source_field": source_fields[field],
+            "source_url": source_url,
+            "captured_at": captured_at,
+            "method": (
+                "taxonomy" if field == "classification"
+                else "applicability_policy" if status == "not_applicable"
+                else extraction_method
+            ),
+        }
+        for field, status in extraction_status.items()
+    }
+    meta = {
+        "schema_version": 2, "policy_version": "1",
+        "product_class": classification, "classification_basis": basis,
+        "classification_confidence": confidence, "category_path": taxonomy,
+        "field_applicability": applicability,
+        "materials_text": materials, "unclassified_composition_text": unclassified,
+        "composition_kind": destination,
+        "extraction_status": extraction_status,
+        "provenance": {
+            "source_url": source_url, "captured_at": captured_at,
+            "fields": field_provenance,
+        },
+    }
+    attrs["_catalog_meta"] = meta
+    return ingredients, materials, attrs, meta
+
+
 def normalize_details_payload(payload: dict) -> list[dict]:
     products = payload.get("products")
     if isinstance(products, list):
@@ -1363,6 +1509,239 @@ def product_gallery_urls(prod: dict) -> list[str]:
     return urls[:12]
 
 
+
+def create_detail_refresh_request(data: dict) -> dict:
+    """Create a short-lived one-time request bound to one exact product."""
+    chain = normalize_chain(data.get("chain"))
+    sap = str(data.get("sap_code") or data.get("sap") or "").strip()
+    plu = str(data.get("plu") or "").strip()
+    if not sap:
+        raise ValueError("Не указан SAP")
+    if not plu or not plu.isdigit():
+        raise ValueError("PLU должен содержать только цифры")
+    validate_store(chain, sap)
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT product_url FROM products WHERE chain=? AND sap_code=? AND plu=?",
+            (chain, sap, plu),
+        ).fetchone()
+        if not row:
+            raise ValueError("Товар с указанными сетью, SAP и PLU не найден")
+        product_url = str(row["product_url"] or "").strip()
+        if not product_url:
+            raise ValueError("У товара нет ссылки на карточку магазина")
+        validate_chain_url(chain, product_url)
+    finally:
+        conn.close()
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    with _DETAIL_REFRESH_LOCK:
+        expired = [key for key, value in _DETAIL_REFRESH_REQUESTS.items()
+                   if value["expires_at"] <= now]
+        for key in expired:
+            _DETAIL_REFRESH_REQUESTS.pop(key, None)
+        if len(_DETAIL_REFRESH_REQUESTS) >= 500:
+            raise ValueError("Слишком много активных запросов обновления; повторите позже")
+        _DETAIL_REFRESH_REQUESTS[token] = {
+            "chain": chain, "sap_code": sap, "plu": plu,
+            "product_url": product_url, "expires_at": now + _DETAIL_REFRESH_TTL_SECONDS,
+            "recording": False,
+        }
+    return {
+        "token": token, "chain": chain, "sap_code": sap, "plu": plu,
+        "product_url": product_url, "expires_in": _DETAIL_REFRESH_TTL_SECONDS,
+    }
+
+
+def claim_detail_refresh(params: dict) -> dict:
+    """Read the product identity bound to a one-time refresh token."""
+    token = str((params.get("token") or [""])[0]).strip()
+    if not token:
+        raise ValueError("Не указан токен одиночного обновления")
+    with _DETAIL_REFRESH_LOCK:
+        request = _DETAIL_REFRESH_REQUESTS.get(token)
+        if not request or request["expires_at"] <= time.monotonic():
+            _DETAIL_REFRESH_REQUESTS.pop(token, None)
+            raise ValueError("Запрос обновления истёк или уже использован")
+        if request["recording"]:
+            raise ValueError("Этот запрос уже обрабатывается")
+        return {
+            "chain": request["chain"], "sap_code": request["sap_code"],
+            "plu": request["plu"], "product_url": request["product_url"],
+        }
+
+
+def import_single_detail_snapshot(payload: dict, expected: dict) -> dict:
+    """Import one validated snapshot without touching enrichment queue or batch state."""
+    if not isinstance(payload, dict) or payload.get("source") not in all_sources():
+        raise ValueError("Неверный формат подробной карточки")
+    chain = chain_from_payload(payload)
+    if chain != expected["chain"]:
+        raise ValueError(f"Ожидалась сеть {expected['chain']}, получена {chain}")
+    validate_chain_url(chain, payload.get("source_url"))
+    store = payload.get("store") if isinstance(payload.get("store"), dict) else {}
+    sap = str(store.get("sap_code") or payload.get("sap_code") or "").strip()
+    if sap != expected["sap_code"]:
+        raise ValueError("SAP карточки не совпадает с одноразовым запросом")
+    validate_store(chain, sap)
+    products = normalize_details_payload(payload)
+    if len(products) != 1:
+        raise ValueError("Одиночное обновление должно содержать ровно один товар")
+    prod = products[0]
+    plu = str(prod.get("plu") or "").strip()
+    if plu != expected["plu"] or not plu.isdigit():
+        raise ValueError("PLU карточки не совпадает с одноразовым запросом")
+    product_url = str(prod.get("product_url") or "").strip()
+    if not product_url:
+        raise ValueError("В карточке отсутствует product_url")
+    validate_chain_url(chain, product_url)
+
+    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    captured = str(payload.get("captured_at") or now_iso())
+    imported = now_iso()
+    detail_dir = chain_path(chain, "details") / "_single_refresh"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+    safe_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    file_name = f"single_refresh_{chain}_{sap}_{plu}_{safe_stamp}_{uuid.uuid4().hex[:8]}.json"
+    path = detail_dir / file_name
+    path.write_bytes(raw)
+
+    conn = connect_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        exists = conn.execute(
+            "SELECT 1 FROM products WHERE chain=? AND sap_code=? AND plu=?",
+            (chain, sap, plu),
+        ).fetchone()
+        if not exists:
+            raise ValueError("Товар больше не существует в каталоге")
+        if conn.execute(
+            "SELECT 1 FROM product_detail_imports WHERE source_hash=?", (digest,)
+        ).fetchone():
+            raise ValueError("Этот снимок уже импортирован")
+
+        nutrition = prod.get("nutrition") if isinstance(prod.get("nutrition"), dict) else {}
+        attrs = prod.get("attributes") if isinstance(prod.get("attributes"), dict) else {}
+        recovered_nutrition = parse_nutrition_from_details_text(
+            prod.get("details_text") or prod.get("raw_text") or ""
+        )
+        if len(recovered_nutrition) >= 2:
+            nutrition = {**nutrition, **recovered_nutrition}
+            attrs = dict(attrs)
+            for nutrient, value in recovered_nutrition.items():
+                attrs[nutrient] = f"{value}{' ккал' if nutrient == 'Ккал' else ' г'}"
+        text_for_repair = prod.get("details_text") or prod.get("raw_text") or ""
+        semantic_product = {
+            **prod,
+            "collection_mode": payload.get("collection_mode"),
+            "source_url": payload.get("source_url"),
+            "captured_at": captured,
+        }
+        composition, materials, attrs, catalog_meta = _prepare_product_semantics(
+            semantic_product, nutrition, attrs, text_for_repair
+        )
+        description = prod.get("description") or recover_description_from_text(text_for_repair)
+        detail_snapshot = {
+            "name": prod.get("name"), "product_url": product_url,
+            "image_url": prod.get("image_url"), "description": description,
+            "composition": composition, "materials": materials,
+            "catalog_metadata": catalog_meta, "nutrition": nutrition,
+            "attributes": attrs, "details_text": text_for_repair,
+        }
+        details_json = safe_json(detail_snapshot)
+        old = conn.execute(
+            "SELECT first_imported_at FROM product_details WHERE chain=? AND sap_code=? AND plu=?",
+            (chain, sap, plu),
+        ).fetchone()
+        first_imported = old[0] if old else imported
+        conn.execute("""
+            INSERT INTO product_detail_history(
+                chain,sap_code,plu,captured_at,imported_at,source_hash,file_name,details_json
+            ) VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(source_hash,chain,sap_code,plu) DO NOTHING
+        """, (chain,sap,plu,captured,imported,digest,file_name,details_json))
+        conn.execute("""
+            INSERT INTO product_details(
+                chain,sap_code,plu,product_name,product_url,image_url,description,composition,
+                nutrition_json,attributes_json,details_text,first_imported_at,last_imported_at,
+                last_captured_at,last_source_hash
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(chain,sap_code,plu) DO UPDATE SET
+                product_name=COALESCE(excluded.product_name,product_details.product_name),
+                product_url=COALESCE(excluded.product_url,product_details.product_url),
+                image_url=COALESCE(excluded.image_url,product_details.image_url),
+                description=COALESCE(excluded.description,product_details.description),
+                composition=CASE
+                    WHEN instr(excluded.attributes_json, '"_catalog_meta"')>0 THEN excluded.composition
+                    ELSE COALESCE(excluded.composition,product_details.composition) END,
+                nutrition_json=CASE WHEN excluded.nutrition_json!='{}' THEN excluded.nutrition_json ELSE product_details.nutrition_json END,
+                attributes_json=CASE WHEN excluded.attributes_json!='{}' THEN excluded.attributes_json ELSE product_details.attributes_json END,
+                details_text=COALESCE(excluded.details_text,product_details.details_text),
+                last_imported_at=excluded.last_imported_at,
+                last_captured_at=excluded.last_captured_at,last_source_hash=excluded.last_source_hash
+        """, (chain,sap,plu,prod.get("name"),product_url,prod.get("image_url"),description,
+              composition,safe_json(nutrition),safe_json(attrs),
+              prod.get("details_text") or prod.get("raw_text"),
+              first_imported,imported,captured,digest))
+        for image_idx, image_url in enumerate(product_gallery_urls(prod)[:12]):
+            conn.execute("""
+                INSERT INTO product_images(
+                    chain,sap_code,plu,image_url,image_order,source,first_seen_at,last_seen_at
+                ) VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(chain,sap_code,plu,image_url) DO UPDATE SET
+                    image_order=MIN(product_images.image_order,excluded.image_order),
+                    last_seen_at=excluded.last_seen_at
+            """, (chain,sap,plu,image_url,image_idx,"details",captured,captured))
+        conn.execute("""
+            INSERT INTO product_detail_imports(source_hash,file_name,captured_at,imported_at,product_count)
+            VALUES(?,?,?,?,1)
+        """, (digest,file_name,captured,imported))
+        conn.commit()
+        return {
+            "accepted": True, "chain": chain, "sap_code": sap, "plu": plu,
+            "file_name": file_name, "captured_at": captured, "imported_at": imported,
+            "queue_changed": False,
+        }
+    except Exception:
+        conn.rollback()
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def record_single_detail_refresh(data: dict) -> dict:
+    """Consume a token only after its exact one-product snapshot imports successfully."""
+    token = str(data.get("token") or "").strip()
+    if not token:
+        raise ValueError("Не указан токен одиночного обновления")
+    with _DETAIL_REFRESH_LOCK:
+        request = _DETAIL_REFRESH_REQUESTS.get(token)
+        if not request or request["expires_at"] <= time.monotonic():
+            _DETAIL_REFRESH_REQUESTS.pop(token, None)
+            raise ValueError("Запрос обновления истёк или уже использован")
+        if request["recording"]:
+            raise ValueError("Этот запрос уже обрабатывается")
+        request["recording"] = True
+        expected = dict(request)
+    try:
+        result = import_single_detail_snapshot(data.get("payload") or {}, expected)
+    except Exception:
+        with _DETAIL_REFRESH_LOCK:
+            current = _DETAIL_REFRESH_REQUESTS.get(token)
+            if current:
+                current["recording"] = False
+        raise
+    with _DETAIL_REFRESH_LOCK:
+        _DETAIL_REFRESH_REQUESTS.pop(token, None)
+    return result
+
+
 def import_pending_details() -> tuple[int, int, int, list[str]]:
     """Import manual product-page detail snapshots into SQLite, preserving every import."""
     import hashlib
@@ -1409,13 +1788,22 @@ def import_pending_details() -> tuple[int, int, int, list[str]]:
                         for nutrient, value in recovered_nutrition.items():
                             attrs[nutrient] = f"{value}{' ккал' if nutrient == 'Ккал' else ' г'}"
                     text_for_repair = prod.get("details_text") or prod.get("raw_text") or ""
-                    composition = prod.get("composition") or recover_composition_from_text(text_for_repair)
+                    semantic_product = {
+                        **prod,
+                        "collection_mode": payload.get("collection_mode"),
+                        "source_url": payload.get("source_url"),
+                        "captured_at": captured,
+                    }
+                    composition, materials, attrs, catalog_meta = _prepare_product_semantics(
+                        semantic_product, nutrition, attrs, text_for_repair
+                    )
                     description = prod.get("description") or recover_description_from_text(text_for_repair)
                     detail_snapshot = {
                         "name": prod.get("name"), "product_url": prod.get("product_url"),
                         "image_url": prod.get("image_url"), "description": description,
-                        "composition": composition, "nutrition": nutrition,
-                        "attributes": attrs, "details_text": prod.get("details_text") or prod.get("raw_text"),
+                        "composition": composition, "materials": materials,
+                        "catalog_metadata": catalog_meta, "nutrition": nutrition,
+                        "attributes": attrs, "details_text": text_for_repair,
                     }
                     details_json = safe_json(detail_snapshot)
                     old = conn.execute(
@@ -1437,7 +1825,9 @@ def import_pending_details() -> tuple[int, int, int, list[str]]:
                             product_url=COALESCE(excluded.product_url,product_details.product_url),
                             image_url=COALESCE(excluded.image_url,product_details.image_url),
                             description=COALESCE(excluded.description,product_details.description),
-                            composition=COALESCE(excluded.composition,product_details.composition),
+                            composition=CASE
+                    WHEN instr(excluded.attributes_json, '"_catalog_meta"')>0 THEN excluded.composition
+                    ELSE COALESCE(excluded.composition,product_details.composition) END,
                             nutrition_json=CASE WHEN excluded.nutrition_json!='{}' THEN excluded.nutrition_json ELSE product_details.nutrition_json END,
                             attributes_json=CASE WHEN excluded.attributes_json!='{}' THEN excluded.attributes_json ELSE product_details.attributes_json END,
                             details_text=COALESCE(excluded.details_text,product_details.details_text),
@@ -1555,22 +1945,15 @@ def set_favorite(data: dict) -> dict:
 
 
 def _detail_coverage(row: dict) -> tuple[int, list[str]]:
-    """Simple, transparent 5-block coverage score for manually exported product details."""
-    filled: list[str] = []
-    if str(row.get("composition") or "").strip(): filled.append("Состав")
-    if str(row.get("description") or "").strip(): filled.append("Описание")
-    try:
-        n = json.loads(row.get("nutrition_json") or "{}")
-    except Exception:
-        n = {}
-    if has_complete_nutrition(n): filled.append("Пищевая ценность")
-    try:
-        a = json.loads(row.get("attributes_json") or "{}")
-    except Exception:
-        a = {}
-    if isinstance(a, dict) and any(v not in (None, "", {}) for v in a.values()): filled.append("Характеристики")
-    if str(row.get("details_text") or "").strip(): filled.append("Текст карточки")
-    return round(len(filled) / 5 * 100), filled
+    """Queue coverage mirrors category-aware applicable-field completeness."""
+    quality = quality_fields(row)
+    fields = quality.get("field_status") or {}
+    filled = [item.get("label", key) for key, item in fields.items()
+              if item.get("status") == "captured"]
+    # Queue UI currently displays 20-point buckets; keep the bucket contract while
+    # the product card exposes the exact percentage and numerator/denominator.
+    score = int(round(float(quality.get("percent", 0)) / 20) * 20)
+    return max(0, min(100, score)), filled
 
 
 def enrichment_status(params: dict | None = None) -> dict:
@@ -1602,7 +1985,11 @@ def enrichment_status(params: dict | None = None) -> dict:
                 missing_gallery += 1
 
         detail_rows = conn.execute(
-            "SELECT * FROM product_details WHERE chain=?",
+            """SELECT d.*,p.name AS name,p.current_price,p.image_url,p.categories
+               FROM product_details d
+               LEFT JOIN products p
+                 ON p.chain=d.chain AND p.sap_code=d.sap_code AND p.plu=d.plu
+               WHERE d.chain=?""",
             (chain,),
         ).fetchall()
         detail_keys = {(str(r["sap_code"]), str(r["plu"])) for r in detail_rows}
@@ -1618,7 +2005,7 @@ def enrichment_status(params: dict | None = None) -> dict:
         ):
             counts[row["status"]] = int(row["n"])
 
-        scores = [_detail_coverage(dict(r))[0] for r in detail_rows]
+        scores = [quality_fields(dict(r))["percent"] for r in detail_rows]
         return {
             "chain": chain,
             "total_products": len(products),
@@ -1651,6 +2038,7 @@ def enrichment_queue(params: dict) -> dict:
             SELECT p.chain,p.sap_code,p.plu,p.name,p.categories,p.product_url,p.current_price,p.image_url,p.image_file,
                    p.first_seen_at,p.last_seen_at,
                    d.composition,d.description,d.nutrition_json,d.attributes_json,d.details_text,
+                   CASE WHEN d.plu IS NOT NULL THEN 1 ELSE 0 END AS has_details_record,
                    COALESCE(t.status,'pending') AS task_status,t.created_at AS task_created_at,
                    t.last_action_at,t.opened_at,t.exported_at,t.processed_at,t.skipped_at,t.note
             FROM products p
@@ -1670,6 +2058,7 @@ def enrichment_queue(params: dict) -> dict:
             score, filled = _detail_coverage(item)
             item["detail_percent"] = score
             item["detail_blocks"] = filled
+            item["has_details_record"] = bool(item.get("has_details_record"))
             item["has_details"] = score > 0
             item["quality"] = quality_fields(item)
             item["task_status"] = item.get("task_status") or "pending"
@@ -1683,15 +2072,22 @@ def enrichment_queue(params: dict) -> dict:
         for item in all_items:
             status_counts[item["task_status"]] = status_counts.get(item["task_status"], 0) + 1
         total_products = len(all_items)
-        processed_count = status_counts.get("processed", 0)
+        # Summary progress reflects actual product_details records, not queue actions.
+        processed_count = sum(1 for x in all_items if x["has_details_record"])
+        pending_details_count = total_products - processed_count
+        coverage_counts = {
+            str(percent): sum(1 for x in all_items if x["detail_percent"] == percent)
+            for percent in (100, 80, 60, 40, 20, 0)
+        }
         summary = {
             "total": total_products, "processed": processed_count,
-            "pending": status_counts.get("pending", 0), "opened": status_counts.get("opened", 0),
+            "pending": pending_details_count, "opened": status_counts.get("opened", 0),
             "exported": status_counts.get("exported", 0), "skipped": status_counts.get("skipped", 0),
             "with_any_details": sum(1 for x in all_items if x["detail_percent"] > 0),
             "without_details": sum(1 for x in all_items if x["detail_percent"] == 0),
             "average_percent": round(sum(x["detail_percent"] for x in all_items) / max(1, total_products), 1),
             "processed_percent": round(processed_count / max(1, total_products) * 100, 1),
+            "coverage_counts": coverage_counts,
             "status_counts": status_counts,
         }
 
@@ -1701,7 +2097,7 @@ def enrichment_queue(params: dict) -> dict:
         for item in all_items:
             for cat in item["category_list"]:
                 category_totals.setdefault(cat, set()).add(item["plu"])
-                if item["task_status"] == "processed":
+                if item["has_details_record"]:
                     category_done.setdefault(cat, set()).add(item["plu"])
         category_progress = []
         for cat in category_set:
@@ -2312,12 +2708,30 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, data):
         self._send(status, safe_json(data).encode("utf-8"))
 
+    def _validate_local_request(self):
+        validate_local_request(
+            self.client_address, self.headers.get("Host"), self.headers.get("Origin"),
+            expected_port=self.server.server_port,
+        )
+
     def _body_json(self):
-        n = int(self.headers.get("Content-Length", "0"))
-        if n <= 0 or n > 32 * 1024 * 1024: raise ValueError("Некорректный размер запроса")
-        return json.loads(self.rfile.read(n).decode("utf-8"))
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length or "")
+        except (TypeError, ValueError):
+            raise ValueError("Некорректный Content-Length")
+        if length <= 0 or length > 32 * 1024 * 1024:
+            raise ValueError("Некорректный размер запроса")
+        body = self.rfile.read(length)
+        return parse_json_object(
+            self.headers.get("Content-Type"), raw_length, body
+        )
 
     def do_GET(self):
+        try:
+            self._validate_local_request()
+        except ValueError as exc:
+            return self._json(403, {"error": str(exc)})
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
@@ -2336,8 +2750,58 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(photo_path)
             if path == "/files/excel": return self._file(BASE_DIR / "pyaterochka_catalog_v9.xlsx", attachment=True)
             if path == "/files/csv": return self._file(BASE_DIR / "pyaterochka_catalog_v9.csv", attachment=True)
-            if path == "/api/health": return self._json(200, {"ok": True, "db_exists": DB_PATH.exists(), "db": DB_PATH.name, "version": "15.1-dev", "chains": list(STORES)})
+            if path == "/api/health": return self._json(200, {"ok": True, "db_exists": DB_PATH.exists(), "db": DB_PATH.name, "version": "16.1.0-dev", "chains": list(STORES)})
             if path == "/api/stores": return self._json(200, stores_data())
+
+            if path == "/api/s24/summary": return self._json(200, s24_summary(DB_PATH))
+            if path == "/api/s24/catalog/facets":
+                return self._json(200, s24_catalog_facets(
+                    DB_PATH,
+                    retailer_key=(params.get("retailer") or ["all"])[0],
+                    limit=(params.get("limit") or ["250"])[0],
+                ))
+            if path == "/api/s24/catalog":
+                return self._json(200, s24_catalog(
+                    DB_PATH,
+                    retailer_key=(params.get("retailer") or ["all"])[0],
+                    query=(params.get("q") or [""])[0],
+                    category=(params.get("category") or [""])[0],
+                    brand=(params.get("brand") or [""])[0],
+                    sort_by=(params.get("sort") or ["recent"])[0],
+                    page=(params.get("page") or ["1"])[0],
+                    page_size=(params.get("page_size") or ["50"])[0],
+                ))
+            if path == "/api/s24/compare":
+                raw_ids = (params.get("ids") or [""])[0]
+                ids = [value for value in raw_ids.split(",") if value.strip()]
+                return self._json(200, s24_compare_products(DB_PATH, ids))
+            s24_catalog_match = re.fullmatch(r"/api/s24/catalog/([0-9]+)", path)
+            if s24_catalog_match:
+                product = s24_catalog_product(DB_PATH, int(s24_catalog_match.group(1)))
+                if product is None: return self._json(404, {"error": "S24 confirmed product not found"})
+                return self._json(200, product)
+            if path == "/api/s24/products":
+                return self._json(200, s24_observations(
+                    DB_PATH,
+                    retailer_key=(params.get("retailer") or ["all"])[0],
+                    identity_status=(params.get("identity_status") or ["all"])[0],
+                    candidate_status=(params.get("candidate_status") or ["all"])[0],
+                    query=(params.get("q") or [""])[0],
+                    page=(params.get("page") or ["1"])[0],
+                    page_size=(params.get("page_size") or ["25"])[0],
+                ))
+            if path == "/api/s24/imports":
+                return self._json(200, s24_imports(
+                    DB_PATH, limit=(params.get("limit") or ["50"])[0]
+                ))
+            s24_detail_match = re.fullmatch(r"/api/s24/observations/([0-9]+)", path)
+            if s24_detail_match:
+                detail = s24_observation(DB_PATH, int(s24_detail_match.group(1)))
+                if detail is None: return self._json(404, {"error": "S24 observation not found"})
+                return self._json(200, detail)
+            if path.startswith("/api/s24/"):
+                return self._json(404, {"error": "Unknown S24 read-only route"})
+
             if path == "/api/compare": return self._json(200, compare_data(params))
             if path == "/api/search": return self._json(200, search_products(params))
             if path == "/api/ingredients": return self._json(200, ingredients_data(params))
@@ -2369,6 +2833,7 @@ class Handler(BaseHTTPRequestHandler):
                 overview_params = dict(params)
                 overview_params.update({"status": ["all"], "completeness": ["all"], "limit": ["10"], "offset": ["0"]})
                 return self._json(200, enrichment_queue(overview_params))
+            if path == "/api/details/refresh/claim": return self._json(200, claim_detail_refresh(params))
             if path == "/api/batch/status": return self._json(200, batch_status(request_chain(params)))
             if path == "/api/job":
                 with _JOB_LOCK: return self._json(200, dict(_JOB))
@@ -2405,9 +2870,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "Файл пока не создан"})
 
     def do_POST(self):
-        parsed = urlparse(self.path)
         try:
+            self._validate_local_request()
             data = self._body_json()
+            parsed = urlparse(self.path)
             if parsed.path == "/api/errors/retry":
                 return self._json(200, retry_error(data))
             if parsed.path == "/api/schedule":
@@ -2420,6 +2886,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, set_favorite(data))
             if parsed.path == "/api/enrichment/task":
                 return self._json(200, update_enrichment_task(data))
+            if parsed.path == "/api/details/refresh/request":
+                return self._json(200, create_detail_refresh_request(data))
+            if parsed.path == "/api/details/refresh/record":
+                return self._json(200, record_single_detail_refresh(data))
             if parsed.path == "/api/batch/start":
                 return self._json(200, batch_start(data))
             if parsed.path == "/api/batch/pause":

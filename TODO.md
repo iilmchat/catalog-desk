@@ -1,13 +1,109 @@
-# TODO — Catalog Desk V15.1 и дальнейшее развитие
+# TODO — Catalog Desk V17, S23 и S24
 
-**Историческая база миграции:** V14.0 (одна сеть, `SAP 35XY`).
-**Текущая цель:** многомагазинная база V15.2: девять сетей, включая внешние
-`api-snapshot` из проекта `grocery` ([CD-ADR-007](docs/development/adr/CD-ADR-007-external-api-snapshots.md)).
-**Источник проблем:** [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
-**Разбивка по спринтам:** [docs/TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
+**Актуальность:** 2026-12-04  
+**Основная ветка:** `main` · последний проверенный merge PR #21: `235ceba659de8ced0e084201f340ee2b2eef531b`.  
+**Текущая архитектура:** legacy-модель `chain + SAP + PLU` — девять сетей, включая внешние `api-snapshot` из проекта `grocery` ([CD-ADR-007](docs/development/adr/CD-ADR-007-external-api-snapshots.md)); отдельная S24-модель `retailer_key + external_product_id` для семи каталогов.  
+**Единые реестры:** [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · [TODO_KI.md](docs/TODO_KI.md) · [TODO_SPRINTS.md](docs/TODO_SPRINTS.md).
 
-> Правило: каждый шаг — отдельный коммит, тесты зелёные, CHANGELOG обновлён
-> в том же коммите. Перед миграцией БД — копия файла базы.
+> Правило разработки: отдельная ветка/PR, тесты зелёные, CHANGELOG и документация в том же изменении. Перед любой миграцией/записью production SQLite — отдельное обоснование, проверенный backup и явное разрешение.
+
+## Текущее положение
+
+- V17/S23 foundation объединены в `main` (PR #8–#11); CD-027 закрыта.
+- S24.5 — базовая multi-retailer модель, storage и шесть исходных snapshots — завершена (PR #12).
+- S24.6 — схема v2, отдельный Magnit production import и поддержка семи сетей — реализованы (PR #13–#15).
+- PR #16 добавил базовый read-only каталог; PR #18 (S24.7) — фильтрацию каталога; PR #19 (S24.8) — расширенную карточку с полной provenance и raw JSON. PR #18–#21 объединены в `main`. S24.8–S24.10 прошли локальную браузерную/API-приёмку 2026-12-03. PR #21 объединён 2026-12-03 (`235ceba`); implementation CI #276 и post-merge CI #279 завершились успешно.
+- На проверенной локальной базе: 7 committed imports, 174 000 confirmed products, 180 884 observations. Это состояние конкретной рабочей базы на дату приёмки, не статическая гарантия для каждой установки.
+
+## S24.5 — multi-retailer catalog observations
+
+**Статус: завершено.** PR #12 добавил schema/storage foundation, шесть reviewed source adapters, guarded import, read-only query model, observation browser и import journal. Шестисеточный baseline отчёта 2026-11-27 сохранён отдельно в [S24_5_UI_SMOKE_20261127.md](docs/development/s24/S24_5_UI_SMOKE_20261127.md).
+
+## S24.6 — семь сетей и каталог подтверждённых товаров
+
+**Статус: реализовано для семи источников; дальнейшее расширение источников остаётся открытым.**
+
+- [x] Schema v2 и поддержка Magnit в S24 storage/read model (PR #13).
+- [x] Безопасный incremental Magnit preflight/backup/apply поверх проверенного six-retailer baseline (PR #14–#15).
+- [x] Magnit snapshot: 21 126 записей; 21 126 уникальных string product IDs; 42 252 price observations; 21 126 asset observations; 0 category-path observations.
+- [x] S24 UI: сводка семи сетей, импортный журнал, observation browser/detail, confirmed-product catalog, фильтры, пагинация, карточка с историей и ручное сравнение 2–6 товаров (PR #12 и #16).
+- [x] Локальная приёмка API, legacy API, static assets и визуального интерфейса пользователем — 2026-12-02.
+- [x] Документированы ограничения: цены остаются исходными полями без выдуманной валюты/семантики; URL изображений остаются unverified; ручное сравнение не подтверждает межсетевую идентичность.
+- [x] Magnit S24.10: read-only store context для `store_code=992301` закреплён за точным source SHA/count; имя/адрес/код РЦ отображаются в S24, охват ограничен одной ТТ. Локальная API/browser acceptance пройдена; PR #21 объединён в `main` (`235ceba`).
+- [x] Dixy details (S24.9): отдельный detail-enrichment stream, не восьмой каталог; реализация и локальная приёмка завершены, PR #20 объединён в `main` (`96b287d`). 8 427 точных string-ID joins; 1 345 enriched и 7 082 identity-only. Production SQLite не мигрировалась и не импортировалась.
+- [ ] Верный: отдельно сохранять UUID `product_id` и уникальный `item_code`; до импорта закрепить source profile и identity policy.
+- [ ] Твой Дом: использовать URL `code` как external identity только после подтверждения уникальности/стабильности; исходный `product_id` сохранять отдельно.
+- [ ] Новый Pyaterochka snapshot (7 134 строк) отличается от импортированного baseline (5 643 строк): провести отдельный review/hash/profile и решить, заменять ли baseline или вести новый snapshot. Автоматически не импортировать.
+- [ ] Для каждого нового source — согласовать profile, mapping, adapter, idempotency, import gates, API/UI и tests. Не расширять legacy `catalog_config.py`.
+
+## S24.7 — каталог всех загруженных сетей
+
+**Статус: завершено, PR #18 объединён в `main` (`aa71d82`).** Цель — рабочий read-only каталог для семи уже загруженных сетей.
+
+- [x] Динамически строить варианты сетей из S24 summary, без дублирования retailer registry в HTML.
+- [x] Получать доступные бренды и категории из последних подтверждённых наблюдений с количеством товаров.
+- [x] Фильтровать по сети, названию/бренду/внешнему ID, категории и точному бренду.
+- [x] Добавить быстрый поиск, сортировку по числу наблюдений и выбор размера страницы 25/50/100.
+- [x] Проверить полный сценарий каталога на рабочей базе: все семь сетей, бренды/категории там, где они присутствуют, поиск, сброс фильтров, пагинация, пустые результаты и ручное сравнение.
+- [x] Проверить API и визуальную работу каталога на рабочей базе без импорта и изменения S24 данных.
+
+## S24.8 — расширенная карточка подтверждённого товара
+
+**Статус: завершено, PR #19 объединён в `main` (merge `5db53b1`).** Локальная приёмка 2026-12-03: 15 read-model tests, JS syntax, браузерные карточки Auchan/Dixy/Magnit и проверка неизменности DB/WAL SHA-256.
+
+- [x] Обзор сохранённой retailer-scoped идентичности и последнего снимка источника.
+- [x] Полная provenance наблюдений: external ID, тип/поле, scrape timestamps/status, import ID/status, filename/hash, время импорта и source row index.
+- [x] Отдельные исходные price fields и сохранённые parse/quality/semantic/currency metadata.
+- [x] Категорийные наблюдения, assets/classification/verification и identity candidates.
+- [x] Таблица полей и полный raw JSON с безопасным escaping.
+- [x] Тесты, CI и локальная браузерная приёмка на товарах трёх сетей; SQLite/WAL не изменились.
+
+## S24.9 — Dixy detail enrichment stream
+
+**Статус: реализация и локальная приёмка завершены; PR #20 объединён в `main`** (`96b287d`). Отчёт: [S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT_ACCEPTANCE_20261203.md). Спецификация: [S24_9_DIXY_DETAIL_ENRICHMENT.md](docs/development/s24/S24_9_DIXY_DETAIL_ENRICHMENT.md).
+
+- [x] Read-only аудит `dixy_details.json` / `dixy_products.json`: hash/count, types, duplicates, exact ID join и value-state profile.
+- [x] Отдельные detail-import/detail-observation таблицы через additive S24 schema v2 → v3 migration; исходные catalogue observations не изменяются.
+- [x] Пилотный импорт 8 427 detail records только в disposable DB copy: 1 345 enriched и 7 082 identity-only.
+- [x] Независимые source hash, import provenance, timestamps, row index, полный raw JSON и exact string ID join без coercion.
+- [x] Read-only detail history в карточке Dixy; catalogue name не заменяется, raw значения не нормализуются.
+- [x] Тесты миграции, idempotency, raw/null/missing preservation, exact joins, FK/quick_check и read model; локальные 33 focused tests и JS syntax прошли.
+- [x] Локальная API/browser acceptance пройдена на enriched и identity-only карточках. Production SQLite не мигрировалась и не импортировалась в рамках PR #20.
+
+## S24.10 — Magnit store context
+
+**Статус:** локальная реализация и приёмка завершены в PR #21; ветка `feat/s24-10-magnit-store-context-20261203`. Спецификация и результаты: [S24_10_MAGNIT_STORE_CONTEXT.md](docs/development/s24/S24_10_MAGNIT_STORE_CONTEXT.md).
+
+- [x] Read-only source audit: 21,126 records, exact SHA-256, every raw `store_code` is string `992301`; no other store/location keys.
+- [x] Verified public mapping: «Краснодар 2 Дзержинского», Краснодар, ул. им. Дзержинского, 42; regional-center code `237000`.
+- [x] Hash/count/type/status-pinned resolver; no mapping for unknown or mismatched source context.
+- [x] Read-only summary, import journal, observation detail and confirmed-product observation history expose store metadata.
+- [x] Windows: 38 focused Python tests; JS syntax and patch whitespace checks passed.
+- [x] Disposable DB copy, isolated API smoke and browser observation-detail acceptance passed; production DB/source snapshots were not modified.
+- [x] GitHub Actions CI run #276 passed for implementation commit `18123a7`.
+
+## Отложенный технический backlog S23
+
+CD-024 и CD-025 остаются открытыми P1-задачами по реальным DOM edge cases Перекрёстка. Они не блокируют завершённые S24.9/S24.10 и остаются отдельным техническим backlog.
+
+## Дальнейшие продуктовые направления
+
+Подробные идеи P1–P7 сохранены ниже в этом документе как roadmap, а не как обещание уже реализованных функций.
+
+---
+
+## V17 — модель качества смешанного каталога (в `main`, PR #8 merged 2026-11-26)
+
+- [x] Ввести классы `food`, `pet_food`, `non_food`, `unknown` по категории / breadcrumbs; не классифицировать только по названию.
+- [x] Разделить применимость поля (`applicable / not_applicable / unknown`) и результат извлечения.
+- [x] Исключать N/A из знаменателя полноты; не считать unknown как N/A.
+- [x] Разделить пищевые ингредиенты и материалы непродовольственных товаров без миграции SQLite.
+- [x] Добавить тесты policy и серверной интеграции; показать применимость в карточке товара.
+- [x] Добавить сокращённую DOM-фикстуру по реальному HTML Перекрёстка PLU 4414429; проверить `product-screen`, хлебные крошки, цену, фото, состав и характеристики. Категория «Для Нового года» классифицируется как `non_food`.
+- [x] Добавить сокращённую DOM-фикстуру по реальному HTML Пятёрочки PLU 4275044; проверить `product-screen`, цену, фото, БЖУ, описание, состав и характеристики. Страница показывает только «Главная / Каталог / товар», поэтому класс остаётся `unknown` до получения явной категории; название не используется для классификации.
+- [x] Отдельная versioned DB schema migration для нормализации метаданных отложена: текущая JSON-мета-модель обратно-совместима; миграция и массовая перепись данных не входят в S23 без отдельного обоснования и разрешения.
+
+**Политика:** [docs/PRODUCT_DATA_QUALITY.md](docs/PRODUCT_DATA_QUALITY.md).
 
 ---
 
@@ -100,7 +196,34 @@
 
 ---
 
-## Следующий этап — продуктовые возможности после V15.1
+## Выполнено в V16.0
+
+- [x] Одиночный refresh по одноразовому токену с точной привязкой к `chain + SAP + PLU`.
+- [x] Отдельный импорт деталей и истории без изменения массовой очереди и batch-state.
+- [x] Userscript V16 для Пятёрочки и Перекрёстка; одиночный режим отделён от batch до любых batch-запросов.
+
+## Выполнено в V16.1.0
+
+- [x] Прогресс массовой очереди рассчитывается по фактическому наличию записи в `product_details`, отдельно от статусов задач.
+- [x] Добавлена разбивка карточек по уровням полноты 100%, 80%, 60%, 40%, 20% и 0%.
+- [x] Строка товара в массовой очереди открывает внутреннюю карточку Catalog Desk.
+
+## Проверено после релиза V16.1.0 (2026-11-26)
+
+- [x] Одиночное обновление Пятёрочки проверено на реальной карточке PLU 4275044 / SAP 35XY: детали и история сохранены.
+- [x] Одиночное обновление Перекрёстка проверено на реальной карточке PLU 4406119 / SAP XSEO: детали и история сохранены.
+- [x] Подтверждено, что одиночный импорт не меняет массовые очереди и batch-state обеих сетей.
+- [x] После обновления локально пройдены 100 Python-тестов, синтаксическая проверка четырёх userscript; SHA-256 рабочей БД до/после тестов совпал.
+- [◐] CD-024: извлечение ограничено `product-screen`, характеристики берутся из DOM-строк, рекомендации исключены. Фикстура PLU 4406119 не содержит состава и фактического описания; фикстура PLU 4414429 подтверждает извлечение материалов non-food, но не закрывает описание. Нужна страница Перекрёстка, где описание/состав действительно присутствуют или свёрнуты.
+- [◐] CD-025: фикстуры обеих сетей, Python DOM-структурные тесты и Node.js helper-тесты уже есть в CI. В PR #9 добавлен LinkeDOM DOM-runtime harness: обе версии userscript формируют payload на HTML DOM-дереве без сети/API; CI зелёный. Это не полноценный браузерный движок: layout/innerText представлены тестовыми shim-функциями.
+
+## S23 — текущее состояние
+
+Базовая реализация S23 находится в `main`: PR #9 (LinkeDOM DOM/payload harness), PR #10 (Chromium smoke на captured pages), PR #11 (field-level provenance и loopback API hardening). CD-027 закрыта после merge PR #11 и CI.
+
+Остаются CD-024 и CD-025: нужны дополнительные подтверждённые live/captured страницы Перекрёстка, где состав и описание действительно присутствуют или свёрнуты, и проверка точности извлечения на этих состояниях. Retry queue с backoff/лимитами, correlation ID и метрики сбора не реализованы этими PR и должны проектироваться отдельно.
+
+## Дальнейшие продуктовые направления
 
 ### P1. Качество и происхождение данных
 - [ ] Единая оценка полноты карточки с детализацией по каждому полю и источнику.
