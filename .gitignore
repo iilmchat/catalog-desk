@@ -23,6 +23,7 @@ venv/
 
 # Рабочие данные: выгрузки и фотографии
 _incoming*/
+catalog_desk_out/
 5ka_exports/
 5ka_product_details/
 5ka_category_lists/
