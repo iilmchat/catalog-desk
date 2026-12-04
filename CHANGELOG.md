@@ -2,6 +2,23 @@
 
 ## [Unreleased] — S24 multi-retailer catalogue workspace
 
+### S23 — девять сетей и внешние api-snapshot (2026-12-04)
+- В `catalog_config.py` зарегистрированы девять сетей — `5ka`, `perekrestok`,
+  `auchan`, `globus`, `dixy`, `chizhik`, `verny`, `magnit`, `tvoydom`;
+  домены, SAP, хосты фото, маркеры `source` и папки данных.
+- `chain_from_source()` понимает маркеры `*-api-snapshot` всех сетей и
+  псевдонимы доменов (`verno-dostavka.ru` → `verny`).
+- `exports.source` и `exports.collection_mode` — происхождение снимка видно
+  в базе, а не только в исходном JSON.
+- CD-ADR-007: внешние `api-snapshot` из проекта `grocery` разрешены отдельно
+  от DOM-правила ADR-001.
+- README, TODO и GET_STARTED описывают девять сетей и импорт снимков
+  `grocery`; добавлен пример `--chain magnit`.
+- Тесты реестра сетей и импорта проверяют новые маркеры и сохранение
+  происхождения.
+- Приняты снимки семи новых сетей: 225 132 товара, 226 557 наблюдений цен,
+  1 293 файла; дублей, сирот и NULL-цен нет, `integrity_check` — ok.
+
 ### S24.10 — Magnit store context (реализация, локальная приёмка и merge PR #21 завершены)
 - Read-only mapping for the reviewed Magnit snapshot identifies source `store_code=992301` as the trade point «Краснодар 2 Дзержинского», address `Краснодарский край, Краснодар г, им. Дзержинского ул, дом № 42`, regional-center code `237000`.
 - Context is bound to the exact reviewed source SHA-256/count and raw string store code; it is reference metadata, not a product field. The snapshot represents one trade point, not the whole Magnit chain.
@@ -163,23 +180,6 @@
 ### Fixed
 - Прогресс категорий рассчитывается по наличию записи `product_details`, а не по статусу задачи массовой очереди.
 - Файлы одиночных снимков хранятся в подпапке `_single_refresh`, не попадающей в общий импорт JSON.
-
-### Added
-- S23: в `catalog_config.py` зарегистрированы девять сетей — `5ka`,
-  `perekrestok`, `auchan`, `globus`, `dixy`, `chizhik`, `verny`, `magnit`,
-  `tvoydom`; домены, SAP, хосты фото, маркеры `source` и папки данных.
-- `chain_from_source()` понимает маркеры `*-api-snapshot` всех сетей и
-  псевдонимы доменов (`verno-dostavka.ru` → `verny`).
-- `exports.source` и `exports.collection_mode` — происхождение снимка видно
-  в базе, а не только в исходном JSON.
-- CD-ADR-007: внешние `api-snapshot` из проекта `grocery` разрешены отдельно
-  от DOM-правила ADR-001.
-
-### Changed
-- README, TODO и GET_STARTED описывают девять сетей и импорт снимков
-  `grocery`; добавлен пример `--chain magnit`.
-- Тесты реестра сетей и импорта проверяют новые маркеры и сохранение
-  происхождения.
 
 ## [V15.1.0] — 2026-11-25
 
