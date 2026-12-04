@@ -108,12 +108,28 @@ def maybe_sha256(path: Path) -> str | None:
 
 def db_file_state(db_path: Path) -> dict[str, Any]:
     wal = Path(str(db_path) + "-wal")
+
+    # SQLite may create a zero-byte WAL when a read-only connection opens
+    # a database configured for WAL mode. An absent WAL and an empty WAL
+    # carry the same database state and must have the same fingerprint.
+    wal_size_bytes = None
+    wal_sha256 = None
+
+    try:
+        wal_size = wal.stat().st_size
+    except FileNotFoundError:
+        pass
+    else:
+        if wal_size > 0:
+            wal_size_bytes = wal_size
+            wal_sha256 = sha256_file(wal)
+
     return {
         "database_sha256": maybe_sha256(db_path),
         "database_size_bytes": db_path.stat().st_size if db_path.exists() else None,
         "database_mtime_ns": db_path.stat().st_mtime_ns if db_path.exists() else None,
-        "wal_sha256": maybe_sha256(wal),
-        "wal_size_bytes": wal.stat().st_size if wal.exists() else None,
+        "wal_sha256": wal_sha256,
+        "wal_size_bytes": wal_size_bytes,
     }
 
 
