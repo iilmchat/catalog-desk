@@ -83,7 +83,12 @@ pip install -r requirements_v14.txt
 python import_5ka_catalog_v9.py --chain 5ka --no-photos
 python import_5ka_catalog_v9.py --chain 5ka --photos-only
 python import_5ka_catalog_v9.py --chain perekrestok --input-dir C:\path\to\exports --no-photos
+python import_5ka_catalog_v9.py --chain magnit --input-dir C:\path\to\grocery\catalog_desk_out\magnit --no-photos
 ```
+
+`--chain` принимает любую сеть из `catalog_config.STORES`. Снимки проекта
+`grocery` приходят с `collection_mode: "api-snapshot"`; их происхождение
+сохраняется в `exports.source` и `exports.collection_mode` (см. CD-ADR-007).
 
 ### 4.3. Что попадает в базу
 

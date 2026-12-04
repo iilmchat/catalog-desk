@@ -142,6 +142,13 @@ class ExportV2Tests(unittest.TestCase):
                     ("perekrestok", "XSEO", "70723", 139.99, 179.99),
                 ],
             )
+            provenance = db.conn.execute(
+                "SELECT source,collection_mode FROM exports WHERE source_hash='hash-v2-test'"
+            ).fetchone()
+            self.assertEqual(
+                tuple(provenance),
+                ("visible-page-export", "manual-current-page-dom-only"),
+            )
             report = mod.export_outputs(db, "XSEO", chain="perekrestok")
             self.assertEqual(report["schema_version"], 10)
             self.assertEqual(report["chain"], "perekrestok")

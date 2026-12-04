@@ -1280,7 +1280,7 @@ def exports_data() -> list[dict]:
     conn = connect_db()
     try:
         return [dict(r) for r in conn.execute("""
-            SELECT file_name,category,sap_code,page_number,product_rows,unique_products,captured_at,imported_at,source_url
+            SELECT file_name,category,sap_code,page_number,product_rows,unique_products,captured_at,imported_at,source_url,source,collection_mode
             FROM exports ORDER BY imported_at DESC
         """).fetchall()]
     finally:

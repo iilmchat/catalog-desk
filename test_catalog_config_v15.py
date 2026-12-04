@@ -36,6 +36,13 @@ class StoreConfigTests(unittest.TestCase):
         )
         self.assertEqual(config.chain_from_url(None), "5ka")
         self.assertEqual(config.chain_from_url("https://shop.perekrestok.ru/product/a--1"), "perekrestok")
+        self.assertEqual(config.chain_from_url("https://magnit.ru/product/1000362586-x"), "magnit")
+        self.assertEqual(config.chain_from_url("https://online.globus.ru/product/1"), "globus")
+        self.assertEqual(config.chain_from_url("https://tvoydom.ru/catalog/1/"), "tvoydom")
+        self.assertEqual(config.chain_from_url("https://chizhik.club/product/1"), "chizhik")
+        self.assertEqual(config.chain_from_url("https://app.verno-dostavka.ru/product/1"), "verny")
+        self.assertEqual(config.chain_from_url("https://dixy.ru/catalog/1/"), "dixy")
+        self.assertEqual(config.chain_from_url("https://www.auchan.ru/product/1"), "auchan")
         self.assertEqual(config.chain_from_url("https://not5ka.ru.attacker.invalid/product/a--1"), "5ka")
         with self.assertRaises(ValueError):
             config.validate_chain_url("5ka", "https://www.perekrestok.ru/product/a--1")
@@ -50,11 +57,32 @@ class StoreConfigTests(unittest.TestCase):
         )
         self.assertIsNone(config.chain_from_source("visible-page-export"))
 
+    def test_api_snapshot_sources(self):
+        cases = {
+            "5ka.ru-api-snapshot": "5ka",
+            "perekrestok.ru-api-snapshot": "perekrestok",
+            "auchan.ru-api-snapshot": "auchan",
+            "globus.ru-api-snapshot": "globus",
+            "dixy.ru-dom-snapshot": "dixy",
+            "chizhik.club-api-snapshot": "chizhik",
+            "verno-dostavka.ru-api-snapshot": "verny",
+            "magnit.ru-api-snapshot": "magnit",
+            "tvoydom.ru-api-snapshot": "tvoydom",
+        }
+        for source, chain in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(config.chain_from_source(source), chain)
+                self.assertIn(source, config.all_sources())
+
     def test_allowed_sap_and_paths(self):
         self.assertEqual(config.allowed_sap("5ka"), ["35XY"])
         self.assertIn("XSEO", config.allowed_sap("perekrestok"))
+        self.assertEqual(config.allowed_sap("magnit"), ["992301"])
+        self.assertEqual(config.allowed_sap("chizhik"), ["HBBN"])
         self.assertEqual(config.path_for("5ka", "photos").name, "photos5ka")
         self.assertEqual(config.path_for("perekrestok", "exports").name, "pr_exports")
+        self.assertEqual(config.path_for("magnit", "photos").name, "photos_magnit")
+        self.assertEqual(config.path_for("tvoydom", "exports").name, "tvoydom_exports")
         with self.assertRaises(ValueError):
             config.normalize_chain("unknown-store")
 

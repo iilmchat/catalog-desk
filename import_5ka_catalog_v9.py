@@ -312,6 +312,7 @@ def load_json_rows(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         "source_url": payload.get("source_url") if isinstance(payload, dict) else None,
         "sap_code": ((payload.get("store") or {}).get("sap_code") if isinstance(payload, dict) else None),
         "captured_at": normalize_timestamp(payload.get("captured_at") if isinstance(payload, dict) else None, datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")),
+        "source": payload.get("source") if isinstance(payload, dict) else None,
         "collection_mode": payload.get("collection_mode") if isinstance(payload, dict) else None,
     }
     return rows, meta
@@ -397,7 +398,9 @@ class CatalogDB:
             imported_at TEXT NOT NULL,
             product_rows INTEGER NOT NULL DEFAULT 0,
             unique_products INTEGER NOT NULL DEFAULT 0,
-            page_number TEXT
+            page_number TEXT,
+            source TEXT,
+            collection_mode TEXT
         );
         CREATE TABLE IF NOT EXISTS products (
             sap_code TEXT NOT NULL,
@@ -465,6 +468,9 @@ class CatalogDB:
         self._add_column_if_missing("price_history", "product_name", "TEXT")
         self._add_column_if_missing("price_history", "image_url", "TEXT")
         self._add_column_if_missing("price_history", "product_url", "TEXT")
+        # Происхождение снимка: DOM-выгрузка или внешний api-snapshot.
+        self._add_column_if_missing("exports", "source", "TEXT")
+        self._add_column_if_missing("exports", "collection_mode", "TEXT")
 
         # Backfill old V8 history with real file-import dates from the exports table.
         # Historical product names/images are not present in V8 price_history, so for
@@ -548,10 +554,11 @@ class CatalogDB:
         self.conn.execute("BEGIN")
         try:
             self.conn.execute(
-                """INSERT INTO exports(chain,source_hash,file_name,category,source_url,sap_code,captured_at,imported_at,product_rows,unique_products,page_number)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO exports(chain,source_hash,file_name,category,source_url,sap_code,captured_at,imported_at,product_rows,unique_products,page_number,source,collection_mode)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (chain, source_hash, file_name, meta.get("category"), meta.get("source_url"), sap_from_meta,
-                 captured, imported, len(rows), len(unique_rows), page_number(meta.get("source_url"))),
+                 captured, imported, len(rows), len(unique_rows), page_number(meta.get("source_url")),
+                 meta.get("source"), meta.get("collection_mode")),
             )
 
             for (row_chain, sap, plu), row in unique_rows.items():
@@ -1038,7 +1045,7 @@ def main() -> int:
     parser.add_argument("--no-photos", action="store_true", help="не скачивать фото; сохранить URL")
     parser.add_argument("--photos-only", action="store_true", help="только дозагрузить отсутствующие фотографии из существующей базы")
     parser.add_argument("--photo-delay", type=float, default=0.35, help="пауза между скачиваниями фото, секунды")
-    parser.add_argument("--chain", default=DEFAULT_CHAIN, help="сеть: 5ka или perekrestok")
+    parser.add_argument("--chain", default=DEFAULT_CHAIN, help="сеть из catalog_config.STORES")
     parser.add_argument("--expected-sap", default=None, help="устаревший алиас: ожидаемый SAP (для обратной совместимости)")
     parser.add_argument("--input-dir", type=Path, default=None, help="папка с JSON-выгрузками; по умолчанию — папка сети")
     parser.add_argument("--no-checkpoint", action="store_true", help="не импортировать старый checkpoint v4-v6")

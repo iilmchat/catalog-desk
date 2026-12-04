@@ -30,6 +30,7 @@ STORES: dict[str, dict] = {
             "5ka.ru-visible-page-export",
             "5ka.ru-visible-product-details-export",
             "5ka.ru-visible-product-detail-export",
+            "5ka.ru-api-snapshot",
         },
         "filename_prefix": "5ka",
         "sap_codes": ["35XY"],
@@ -59,6 +60,7 @@ STORES: dict[str, dict] = {
             "perekrestok.ru-visible-category-links",
             "perekrestok.ru-visible-page-export",
             "perekrestok.ru-visible-product-details-export",
+            "perekrestok.ru-api-snapshot",
             "visible-category-links",
             "visible-page-export",
             "visible-product-details-export",
@@ -71,6 +73,154 @@ STORES: dict[str, dict] = {
             "categories": "pr_category_lists",
             "details": "pr_product_details",
             "photos": "photospr",
+        },
+    },
+    # --- Снимки из проекта grocery (см. grocery/docs/INTEGRATION_CATALOG_DESK.md) ---
+    "auchan": {
+        "title": "Ашан",
+        "domain": "www.auchan.ru",
+        "www_domain": "www.auchan.ru",
+        "match_domains": ["auchan.ru", "www.auchan.ru"],
+        "product_url_prefix": "https://www.auchan.ru/product/",
+        "catalog_url_prefix": "https://www.auchan.ru/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["www.auchan.ru"],
+        "referer": "https://www.auchan.ru/",
+        "source_markers": {"auchan.ru-api-snapshot"},
+        "filename_prefix": "auchan",
+        "sap_codes": ["ONLINE"],
+        "default_sap": "ONLINE",
+        "paths": {
+            "exports": "auchan_exports",
+            "categories": "auchan_category_lists",
+            "details": "auchan_product_details",
+            "photos": "photos_auchan",
+        },
+    },
+    "globus": {
+        "title": "Глобус",
+        "domain": "online.globus.ru",
+        "www_domain": "online.globus.ru",
+        "match_domains": ["globus.ru", "online.globus.ru"],
+        "product_url_prefix": "https://online.globus.ru/product/",
+        "catalog_url_prefix": "https://online.globus.ru/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["image.globus.ru"],
+        "referer": "https://online.globus.ru/",
+        "source_markers": {"globus.ru-api-snapshot"},
+        "filename_prefix": "globus",
+        "sap_codes": ["ONLINE"],
+        "default_sap": "ONLINE",
+        "paths": {
+            "exports": "globus_exports",
+            "categories": "globus_category_lists",
+            "details": "globus_product_details",
+            "photos": "photos_globus",
+        },
+    },
+    "dixy": {
+        "title": "Дикси",
+        "domain": "dixy.ru",
+        "www_domain": "www.dixy.ru",
+        "match_domains": ["dixy.ru", "www.dixy.ru"],
+        "product_url_prefix": "https://dixy.ru/catalog/",
+        "catalog_url_prefix": "https://dixy.ru/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["dixy.ru"],
+        "referer": "https://dixy.ru/",
+        "source_markers": {"dixy.ru-dom-snapshot"},
+        "filename_prefix": "dixy",
+        "sap_codes": ["ONLINE"],
+        "default_sap": "ONLINE",
+        "paths": {
+            "exports": "dixy_exports",
+            "categories": "dixy_category_lists",
+            "details": "dixy_product_details",
+            "photos": "photos_dixy",
+        },
+    },
+    "chizhik": {
+        "title": "Чижик",
+        "domain": "chizhik.club",
+        "www_domain": "chizhik.club",
+        "match_domains": ["chizhik.club"],
+        "product_url_prefix": "https://chizhik.club/product/",
+        "catalog_url_prefix": "https://chizhik.club/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["catalog-images.x5static.net"],
+        "referer": "https://chizhik.club/",
+        "source_markers": {"chizhik.club-api-snapshot"},
+        "filename_prefix": "chizhik",
+        "sap_codes": ["HBBN"],
+        "default_sap": "HBBN",
+        "paths": {
+            "exports": "chizhik_exports",
+            "categories": "chizhik_category_lists",
+            "details": "chizhik_product_details",
+            "photos": "photos_chizhik",
+        },
+    },
+    "verny": {
+        "title": "Верный",
+        "domain": "verno-dostavka.ru",
+        "www_domain": "verno-dostavka.ru",
+        "match_domains": ["verno-dostavka.ru"],
+        "product_url_prefix": "https://app.verno-dostavka.ru/",
+        "catalog_url_prefix": "https://app.verno-dostavka.ru/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["app.verno-dostavka.ru"],
+        "referer": "https://app.verno-dostavka.ru/",
+        "source_markers": {"verno-dostavka.ru-api-snapshot"},
+        "filename_prefix": "verny",
+        "sap_codes": ["ONLINE"],
+        "default_sap": "ONLINE",
+        "paths": {
+            "exports": "verny_exports",
+            "categories": "verny_category_lists",
+            "details": "verny_product_details",
+            "photos": "photos_verny",
+        },
+    },
+    "magnit": {
+        "title": "Магнит",
+        "domain": "magnit.ru",
+        "www_domain": "www.magnit.ru",
+        "match_domains": ["magnit.ru", "www.magnit.ru"],
+        "product_url_prefix": "https://magnit.ru/product/",
+        "catalog_url_prefix": "https://magnit.ru/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["images-foodtech.magnit.ru", "storage.yandexcloud.net"],
+        "referer": "https://magnit.ru/",
+        "source_markers": {"magnit.ru-api-snapshot"},
+        "filename_prefix": "magnit",
+        "sap_codes": ["992301"],
+        "default_sap": "992301",
+        "paths": {
+            "exports": "magnit_exports",
+            "categories": "magnit_category_lists",
+            "details": "magnit_product_details",
+            "photos": "photos_magnit",
+        },
+    },
+    "tvoydom": {
+        "title": "Твой дом",
+        "domain": "tvoydom.ru",
+        "www_domain": "tvoydom.ru",
+        "match_domains": ["tvoydom.ru"],
+        "product_url_prefix": "https://tvoydom.ru/",
+        "catalog_url_prefix": "https://tvoydom.ru/catalog/",
+        "category_id_regex": r"/(\d+)/?$",
+        "image_hosts": ["tvoydom.ru"],
+        "referer": "https://tvoydom.ru/",
+        "source_markers": {"tvoydom.ru-api-snapshot"},
+        "filename_prefix": "tvoydom",
+        "sap_codes": ["ONLINE"],
+        "default_sap": "ONLINE",
+        "paths": {
+            "exports": "tvoydom_exports",
+            "categories": "tvoydom_category_lists",
+            "details": "tvoydom_product_details",
+            "photos": "photos_tvoydom",
         },
     },
 }
@@ -125,13 +275,28 @@ def validate_chain_url(chain: str, url: str | None) -> None:
         raise ValueError(f"URL относится к сети {actual}, но импорт помечен как {expected}")
 
 
+# Доменные префиксы source, которые не совпадают с идентификатором сети.
+_SOURCE_ALIASES = {
+    "verno": "verny",
+    "pyaterochka": "5ka",
+}
+
+
 def chain_from_source(source: str | None) -> str | None:
-    """Вывести сеть из маркера source; для нейтральных маркеров — None."""
-    text = str(source or "").lower()
-    if text.startswith("perekrestok"):
-        return "perekrestok"
-    if text.startswith("5ka"):
-        return "5ka"
+    """Вывести сеть из маркера source; для нейтральных маркеров — None.
+
+    Нейтральные маркеры без доменного префикса (`visible-page-export`)
+    остаются неопределёнными: они общие для нескольких сетей.
+    """
+    text = str(source or "").strip().lower()
+    if not text:
+        return None
+    for chain in STORES:
+        if text.startswith(chain.lower() + "."):
+            return chain
+    for alias, chain in _SOURCE_ALIASES.items():
+        if text.startswith(alias):
+            return chain
     return None
 
 

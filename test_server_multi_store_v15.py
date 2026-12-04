@@ -259,7 +259,13 @@ class MultiStoreBatchTests(unittest.TestCase):
 
     def test_stores_registry_and_cross_chain_compare(self):
         stores = mod.stores_data()
-        self.assertEqual({s["chain"] for s in stores}, {"5ka", "perekrestok"})
+        self.assertEqual(
+            {s["chain"] for s in stores},
+            {
+                "5ka", "perekrestok", "auchan", "globus", "dixy",
+                "chizhik", "verny", "magnit", "tvoydom",
+            },
+        )
         compared = mod.compare_data({"plu": ["100001"]})
         self.assertEqual(len(compared["items"]), 2)
         self.assertEqual(

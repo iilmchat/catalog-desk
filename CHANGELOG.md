@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### Added
+- S23: в `catalog_config.py` зарегистрированы девять сетей — `5ka`,
+  `perekrestok`, `auchan`, `globus`, `dixy`, `chizhik`, `verny`, `magnit`,
+  `tvoydom`; домены, SAP, хосты фото, маркеры `source` и папки данных.
+- `chain_from_source()` понимает маркеры `*-api-snapshot` всех сетей и
+  псевдонимы доменов (`verno-dostavka.ru` → `verny`).
+- `exports.source` и `exports.collection_mode` — происхождение снимка видно
+  в базе, а не только в исходном JSON.
+- CD-ADR-007: внешние `api-snapshot` из проекта `grocery` разрешены отдельно
+  от DOM-правила ADR-001.
+
+### Changed
+- README, TODO и GET_STARTED описывают девять сетей и импорт снимков
+  `grocery`; добавлен пример `--chain magnit`.
+- Тесты реестра сетей и импорта проверяют новые маркеры и сохранение
+  происхождения.
+
 ## [V15.1.0] — 2026-11-25
 
 ### Fixed
