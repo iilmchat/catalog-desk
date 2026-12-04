@@ -108,12 +108,15 @@ def maybe_sha256(path: Path) -> str | None:
 
 def db_file_state(db_path: Path) -> dict[str, Any]:
     wal = Path(str(db_path) + "-wal")
+    # Read-only open on Windows создаёт пустой -wal. Пустой WAL и его отсутствие
+    # означают одно и то же, иначе preflight ложно решает, что БД изменилась.
+    wal_has_data = wal.exists() and wal.stat().st_size > 0
     return {
         "database_sha256": maybe_sha256(db_path),
         "database_size_bytes": db_path.stat().st_size if db_path.exists() else None,
         "database_mtime_ns": db_path.stat().st_mtime_ns if db_path.exists() else None,
-        "wal_sha256": maybe_sha256(wal),
-        "wal_size_bytes": wal.stat().st_size if wal.exists() else None,
+        "wal_sha256": sha256_file(wal) if wal_has_data else None,
+        "wal_size_bytes": wal.stat().st_size if wal_has_data else None,
     }
 
 
