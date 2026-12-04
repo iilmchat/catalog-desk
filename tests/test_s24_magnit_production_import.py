@@ -225,5 +225,45 @@ class MagnitOnlyProductionImportTests(unittest.TestCase):
                 conn.close()
 
 
+class DatabaseFileStateTests(unittest.TestCase):
+    def test_absent_and_zero_byte_wal_are_equivalent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalog.sqlite3"
+            database.write_bytes(b"stable sqlite fixture")
+
+            state_without_wal = production.common_import.db_file_state(database)
+
+            wal = Path(str(database) + "-wal")
+            wal.write_bytes(b"")
+
+            state_with_empty_wal = production.common_import.db_file_state(database)
+
+            self.assertEqual(state_without_wal, state_with_empty_wal)
+            self.assertIsNone(state_with_empty_wal["wal_sha256"])
+            self.assertIsNone(state_with_empty_wal["wal_size_bytes"])
+
+    def test_nonempty_wal_content_change_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalog.sqlite3"
+            database.write_bytes(b"stable sqlite fixture")
+
+            wal = Path(str(database) + "-wal")
+            wal.write_bytes(b"WAL-A-12345678")
+            first_state = production.common_import.db_file_state(database)
+
+            wal.write_bytes(b"WAL-B-12345678")
+            second_state = production.common_import.db_file_state(database)
+
+            self.assertEqual(
+                first_state["wal_size_bytes"],
+                second_state["wal_size_bytes"],
+            )
+            self.assertNotEqual(
+                first_state["wal_sha256"],
+                second_state["wal_sha256"],
+            )
+            self.assertNotEqual(first_state, second_state)
+
+
 if __name__ == "__main__":
     unittest.main()
