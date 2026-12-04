@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BASE_SCHEMA_VERSION = 2
+DETAIL_SCHEMA_VERSION = 3
 LEGACY_RETAILERS = ("auchan", "globus", "dixy", "chizhik", "perekrestok", "5ka")
 RETAILERS = LEGACY_RETAILERS + ("magnit",)
 _RETAILER_CHECK_TABLES = (
@@ -230,6 +231,25 @@ BEGIN
     SELECT RAISE(ABORT, 'detail source observations are immutable');
 END;
 """
+
+# DETAIL_DDL is the historical v3 definition. It remains available for
+# v2 -> v3 migration and for constructing faithful v3 test fixtures.
+_DETAIL_RETAILER_CHECK_V3 = "CHECK (retailer_key IN ('dixy'))"
+
+if DETAIL_DDL.count(_DETAIL_RETAILER_CHECK_V3) != 2:
+    raise RuntimeError("Unexpected v3 detail DDL retailer CHECK structure")
+
+_SHARED_RETAILER_CHECK_V4 = (
+    "CHECK (retailer_key IN ("
+    + ",".join("'" + retailer.replace("'", "''") + "'" for retailer in RETAILERS)
+    + "))"
+)
+
+DETAIL_DDL_V4 = DETAIL_DDL.replace(
+    _DETAIL_RETAILER_CHECK_V3,
+    _SHARED_RETAILER_CHECK_V4,
+)
+
 
 
 def _atomic_savepoint(name: str):
@@ -576,7 +596,7 @@ def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
         updated = conn.execute(
             "UPDATE retailer_catalog_meta SET meta_value=? "
             "WHERE meta_key='schema_version' AND meta_value=?",
-            (str(SCHEMA_VERSION), str(BASE_SCHEMA_VERSION)),
+            (str(DETAIL_SCHEMA_VERSION), str(BASE_SCHEMA_VERSION)),
         )
         if updated.rowcount != 1:
             raise RuntimeError("Could not advance S24 schema marker from v2 to v3")
@@ -597,6 +617,15 @@ def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
         raise
 
 
+def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
+    # Local import avoids a module-level circular dependency:
+    # schema_v4_prototype imports RETAILERS from this module.
+    from .schema_v4_prototype import migrate_v3_to_v4
+
+    migrate_v3_to_v4(conn)
+
+
+
 def apply_schema(conn: sqlite3.Connection) -> bool:
     current = conn.execute(
         "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
@@ -606,22 +635,34 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
         try:
             version = int(current[0])
         except (TypeError, ValueError):
-            raise RuntimeError(f"Invalid S24 schema version marker: {current[0]!r}") from None
+            raise RuntimeError(
+                f"Invalid S24 schema version marker: {current[0]!r}"
+            ) from None
 
         if version == 1:
             _migrate_v1_to_v2(conn)
             _migrate_v2_to_v3(conn)
+            _migrate_v3_to_v4(conn)
             return True
+
         if version == BASE_SCHEMA_VERSION:
             _migrate_v2_to_v3(conn)
+            _migrate_v3_to_v4(conn)
             return True
+
+        if version == DETAIL_SCHEMA_VERSION:
+            _migrate_v3_to_v4(conn)
+            return True
+
         if version == SCHEMA_VERSION:
             _validate_schema(conn)
             return False
+
         if version > SCHEMA_VERSION:
             raise RuntimeError(
                 f"S24 schema {version} is newer than this code ({SCHEMA_VERSION})"
             )
+
         raise RuntimeError(f"Unsupported S24 schema version: {version}")
 
     # A database with legacy S24 tables but no version marker is not silently adopted.
@@ -637,27 +678,33 @@ def apply_schema(conn: sqlite3.Connection) -> bool:
                     f"Pre-existing S24 table {table} is incompatible: missing {sorted(missing)}"
                 )
 
-    conn.execute("SAVEPOINT s24_schema_v3")
+    conn.execute("SAVEPOINT s24_schema_v4")
     try:
         _execute_ddl_script(conn, DDL)
-        _execute_ddl_script(conn, DETAIL_DDL)
+        _execute_ddl_script(conn, DETAIL_DDL_V4)
+
+        from .schema_v4_prototype import PRICE_AND_CONDITION_DDL
+        _execute_ddl_script(conn, PRICE_AND_CONDITION_DDL)
+
         _validate_schema(conn)
+
         conn.execute(
             "INSERT INTO retailer_catalog_meta(meta_key,meta_value) VALUES('schema_version',?) "
             "ON CONFLICT(meta_key) DO UPDATE SET meta_value=excluded.meta_value",
             (str(SCHEMA_VERSION),),
         )
+
         _validate_schema(conn)
-        conn.execute("RELEASE SAVEPOINT s24_schema_v3")
+        conn.execute("RELEASE SAVEPOINT s24_schema_v4")
         return True
+
     except Exception:
         try:
-            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v3")
-            conn.execute("RELEASE SAVEPOINT s24_schema_v3")
+            conn.execute("ROLLBACK TO SAVEPOINT s24_schema_v4")
+            conn.execute("RELEASE SAVEPOINT s24_schema_v4")
         except sqlite3.Error:
             pass
         raise
-
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute(
@@ -710,38 +757,11 @@ def _validate_schema(conn: sqlite3.Connection) -> None:
         _validate_detail_schema(conn)
 
 
+
 def _validate_detail_schema(conn: sqlite3.Connection) -> None:
-    required = {
-        "retailer_product_detail_imports": {
-            "detail_import_id", "retailer_key", "source_file_name", "source_sha256",
-            "source_size_bytes", "source_mtime_ns", "source_mtime_utc",
-            "imported_at_utc", "source_record_count", "committed_record_count",
-            "enriched_record_count", "identity_only_record_count", "import_status",
-        },
-        "retailer_product_detail_observations": {
-            "detail_observation_id", "detail_import_id", "source_record_index",
-            "retailer_key", "catalog_product_id", "source_external_product_id",
-            "source_external_id_type", "source_external_id_raw_json", "source_product_url",
-            "scraped_at_raw", "scraped_at_utc", "scraped_at_status",
-            "detail_record_state", "raw_record_json", "created_at_utc",
-        },
-    }
-    missing_tables = set(required) - _existing_tables(conn)
-    if missing_tables:
-        raise RuntimeError(f"S24 detail schema tables are missing: {sorted(missing_tables)}")
-    for table, columns in required.items():
-        actual = {str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')}
-        missing = columns - actual
-        if missing:
-            raise RuntimeError(
-                f"S24 detail schema table {table} has incompatible columns: {sorted(missing)}"
-            )
-    for table in required:
-        retailers = _retailer_check_values(conn, table)
-        if retailers != ("dixy",):
-            raise RuntimeError(
-                f"S24 detail schema table {table} has incompatible retailer CHECK: {retailers}"
-            )
+    from .schema_v4_prototype import _validate_v4_schema
+
+    _validate_v4_schema(conn)
 
 def _required_tables() -> set[str]:
     return set(_required_columns())

@@ -119,6 +119,13 @@ def make_v1_fixture() -> sqlite3.Connection:
     if int(conn.execute("PRAGMA foreign_keys").fetchone()[0]) != 0:
         raise RuntimeError("Could not disable foreign keys while building the v1 test fixture")
     conn.execute("BEGIN IMMEDIATE")
+    for table in (
+        "retailer_product_detail_condition_evidence",
+        "retailer_product_detail_price_observations",
+        "retailer_product_detail_observations",
+        "retailer_product_detail_imports",
+    ):
+        conn.execute(f'DROP TABLE "{table}"')
     _rebuild_retailer_check_tables(conn, RETAILERS, LEGACY_RETAILERS)
     conn.execute(
         "UPDATE retailer_catalog_meta SET meta_value='1' WHERE meta_key='schema_version'"
@@ -131,7 +138,7 @@ def make_v1_fixture() -> sqlite3.Connection:
 
 
 class S24SchemaMigrationTests(unittest.TestCase):
-    def test_v1_to_v3_preserves_rows_ids_sequences_indexes_triggers_and_foreign_keys(self):
+    def test_v1_to_v4_preserves_rows_ids_sequences_indexes_triggers_and_foreign_keys(self):
         conn = make_v1_fixture()
         try:
             self.assertEqual(
@@ -153,7 +160,7 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 conn.execute(
                     "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
                 ).fetchone()[0],
-                "3",
+                "4",
             )
             self.assertEqual(
                 tuple(conn.execute(
@@ -262,10 +269,12 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 conn.rollback()
             conn.close()
 
-    def test_v2_to_v3_adds_detail_tables_without_changing_catalogue_rows(self):
+    def test_v2_to_v4_adds_shared_detail_tables_without_changing_catalogue_rows(self):
         conn = make_v1_fixture()
         try:
             self.assertTrue(apply_schema(conn))
+            conn.execute("DROP TABLE retailer_product_detail_condition_evidence")
+            conn.execute("DROP TABLE retailer_product_detail_price_observations")
             conn.execute("DROP TABLE retailer_product_detail_observations")
             conn.execute("DROP TABLE retailer_product_detail_imports")
             conn.execute(
@@ -286,7 +295,7 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 conn.execute(
                     "SELECT meta_value FROM retailer_catalog_meta WHERE meta_key='schema_version'"
                 ).fetchone()[0],
-                "3",
+                "4",
             )
             self.assertEqual(
                 {
@@ -295,10 +304,16 @@ class S24SchemaMigrationTests(unittest.TestCase):
                 },
                 before,
             )
-            self.assertIsNotNone(conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='retailer_product_detail_observations'"
-            ).fetchone())
+            for table in (
+                "retailer_product_detail_imports",
+                "retailer_product_detail_observations",
+                "retailer_product_detail_price_observations",
+                "retailer_product_detail_condition_evidence",
+            ):
+                self.assertIsNotNone(conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone(), table)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
             self.assertFalse(apply_schema(conn))
