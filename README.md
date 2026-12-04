@@ -32,6 +32,7 @@ S24 — отдельный multi-retailer каталог семи источни
 | Кому | Документ |
 | :--- | :--- |
 | Всем | [GET_STARTED.md](GET_STARTED.md) — установка и первый запуск |
+| Всем | [docs/PROFILES.md](docs/PROFILES.md) — независимые профили БД: S24 и Grocery на разных портах |
 | Всем | [TODO.md](TODO.md) — пошаговый план разработки |
 | Всем | [docs/README.md](docs/README.md) — хаб документации по ролям |
 | Пользователям | [docs/user_guide/USER_GUIDE.md](docs/user_guide/USER_GUIDE.md) — работа с интерфейсом и сборами |
@@ -65,6 +66,16 @@ python -m pip install -r requirements_v14.txt
 # открыть http://127.0.0.1:8767
 ```
 
+Профили баз данных (две базы одновременно, без слияния):
+
+```powershell
+.\run_catalog_ui_s24.ps1                # S24,      порт 8767, read-write
+.\run_catalog_ui_grocery_9chains.ps1    # Grocery,  порт 8768, read-only
+```
+
+Каждый процесс обслуживает ровно одну базу; путь, режим доступа и набор сетей
+фиксируются при старте. Подробно — [docs/PROFILES.md](docs/PROFILES.md).
+
 Рабочий процесс:
 
 1. Выбрать сеть в переключателе Catalog Desk.
@@ -89,10 +100,13 @@ python -m pip install -r requirements_v14.txt
 
 | Файл | Роль |
 | :--- | :--- |
-| `catalog_ui_server_v14.py` | HTTP-сервер, API, миграции, импорт карточек, пакетное обогащение |
+| `catalog_ui_server_v14.py` | HTTP-сервер, API, профили БД, импорт карточек, пакетное обогащение |
 | `import_5ka_catalog_v9.py` |импорт выгрузок каталога в SQLite, история цен, Excel/CSV |
 | `ui_v14/` | интерфейс (`index.html`, `app.js`, `style.css`) и скрипты сбора |
-| `pyaterochka_catalog_v9.sqlite3` | рабочая база (в git не коммитится) |
+| `run_catalog_ui_s24.ps1` | запуск профиля S24 (порт 8767) |
+| `run_catalog_ui_grocery_9chains.ps1` | запуск профиля Grocery — 9 сетей (порт 8768, read-only) |
+| `pyaterochka_catalog_v9.sqlite3` | рабочая база S24 (в git не коммитится) |
+| `pyaterochka_catalog_v9.grocery_9chains_*.sqlite3` | отдельная база Grocery на 9 сетей (в git не коммитится) |
 | `5ka_exports/`, `5ka_product_details/`, `photos5ka/` | данные и фотографии (в git не коммитятся) |
 
 Подробно — [ARCHITECTURE.md](docs/development/ARCHITECTURE.md).
@@ -121,6 +135,7 @@ python -m pip install -r requirements_v14.txt
 - [x] S23: DOM regression harness, Chromium smoke, field provenance и hardening loopback API (PR #9–#11)
 - [x] S24.5/S24.6: семь source adapters/imports и schema v2 (PR #12–#15)
 - [x] PR #16: S24 confirmed-product catalogue, detail history и manual comparison
+- [x] Профили БД: S24 и Grocery — 9 сетей одновременно, отдельные порты и read-only Grocery
 
 Актуальные ограничения — [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 

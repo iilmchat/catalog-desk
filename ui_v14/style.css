@@ -230,3 +230,18 @@
  .s24-meta-table .data-table th{width:145px}
  .s24-observation-content{padding-left:9px;padding-right:9px}
 }
+
+/* Database profiles: explicit active DB and read-only mode. */
+.profile-badge{margin:-12px 1px 14px;padding:9px 11px;border-radius:10px;background:#ffffff0d;border:1px solid #ffffff14;color:#b9d0bd;font-size:8px;line-height:1.45;word-break:break-word}
+.profile-badge b{display:block;color:#e2f2b9;font-size:10px;margin-bottom:2px}
+.profile-badge.read-only{border-color:#d8b26a55;background:#d8b26a12}
+.profile-badge.read-only b{color:#f0d59a}
+body.profile-readonly [data-view="enrichment"],
+body.profile-readonly [data-view="collection"],
+body.profile-readonly [data-view="s24"],
+body.profile-readonly [data-goto="collection"],
+body.profile-readonly [data-favorite],
+body.profile-readonly [data-modal-favorite]{display:none!important}
+body.profile-no-s24 [data-view="s24"]{display:none!important}
+body.profile-readonly .connection{color:#a57b3d}
+body.profile-readonly .connection i{background:#d7a45a;box-shadow:0 0 0 4px #d7a45a20}

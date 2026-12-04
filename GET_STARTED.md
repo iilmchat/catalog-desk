@@ -57,11 +57,47 @@ pip install -r requirements_v14.txt
 Сервер:
 
 - слушает только loopback, `--host` не может быть внешним адресом;
-- перед обновлением создаёт резервные копии существующей базы (`*.pre_v14_backup.sqlite3` и `*.pre_v15.sqlite3`, если база уже есть);
-- применяет идемпотентные миграции V14/V15, включая `chain`, составные ключи и отдельные состояния очередей по сетям;
+- по умолчанию открывает S24-базу `pyaterochka_catalog_v9.sqlite3` на порту `8767`;
+- **не изменяет базу при старте**: резервные копии и миграции V14/V15 по умолчанию отключены;
 - открывает браузер автоматически (`--no-browser` — отключить).
 
-Проверка: `GET /api/health` → `ok=true`, `version="16.1.0-dev"`; также возвращается список поддерживаемых сетей.
+Схема уже актуальна (`schema_version=10`, S24 `schema_version=2`). Если нужно
+применить прежние миграции к старой базе, запустите один раз с `--migrate`
+(только для read-write профиля).
+
+### 3.1. Два независимых профиля
+
+```powershell
+.\run_catalog_ui_s24.ps1                # S24,      порт 8767, read-write
+.\run_catalog_ui_grocery_9chains.ps1    # Grocery,  порт 8768, read-only
+```
+
+Каждый процесс обслуживает ровно одну SQLite-базу. Путь, режим доступа и набор
+сетей фиксируются при старте; переключения базы во время запросов нет.
+Grocery-профиль показывает в интерфейсе метку **Grocery — 9 сетей**, работает
+только на чтение и не содержит S24-раздел.
+
+Эквивалентный запуск без скриптов:
+
+```powershell
+python catalog_ui_server_v14.py `
+  --database "C:\Projects\AI\catalog-desk\pyaterochka_catalog_v9.sqlite3" `
+  --profile-key s24 --profile-name "S24" --port 8767
+
+python catalog_ui_server_v14.py `
+  --database "C:\Projects\AI\catalog-desk\pyaterochka_catalog_v9.grocery_9chains_20261204.sqlite3" `
+  --profile-key grocery_9chains --profile-name "Grocery — 9 сетей" `
+  --port 8768 --read-only
+```
+
+Подробно о параметрах, режимах и ограничениях — [docs/PROFILES.md](docs/PROFILES.md).
+
+### 3.2. Проверка
+
+`GET /api/health` возвращает `ok=true`, версию `16.1.0-dev`, имя профиля,
+абсолютный путь и имя файла базы, режим доступа, результат подключения,
+версии схемы и доступные сети. `GET /api/stores` возвращает переключатель
+сетей только для активной базы.
 
 ---
 
@@ -133,15 +169,17 @@ python import_5ka_catalog_v9.py --chain magnit --input-dir C:\path\to\grocery\ca
 
 ```powershell
 python -m unittest discover -p "test_*.py"
+python -m unittest test_database_profiles -v
 python -c "import sqlite3; c=sqlite3.connect('pyaterochka_catalog_v9.sqlite3'); print(c.execute('select count(*) from products').fetchone()[0])"
 ```
 
 В интерфейсе:
 
-- [ ] `/api/health` → `ok=true`, версия `16.1.0-dev`, список сетей содержит обе сети;
+- [ ] `/api/health` → `ok=true`, версия `16.1.0-dev`, имя профиля, абсолютный путь к базе и список сетей активного профиля;
+- [ ] бейдж профиля в сайдбаре совпадает с запущенной базой (`S24` или `Grocery — 9 сетей`);
 - [ ] «Каталог» показывает товары, поиск по названию работает;
 - [ ] «Аналитика» строит график и топы изменений;
-- [ ] «Массовое обогащение» показывает очередь и счётчики;
+- [ ] «Массовое обогащение» показывает очередь и счётчики (только read-write профиль);
 - [ ] карточка товара открывает историю цен и галерею.
 
 Полный чек-лист — [docs/qa/MANUAL_TESTING_GUIDE.md](docs/qa/MANUAL_TESTING_GUIDE.md).
@@ -153,11 +191,14 @@ python -c "import sqlite3; c=sqlite3.connect('pyaterochka_catalog_v9.sqlite3'); 
 | Симптом | Причина | Решение |
 | :--- | :--- | :--- |
 | «Не найдена pyaterochka_catalog_v9.sqlite3» | база не скопирована в корень | положите базу рядом с `catalog_ui_server_v14.py` или запустите импортёр |
+| «Файл базы данных не найден: …» при `--database` | указан неверный путь | проверьте абсолютный путь; пустая база не создаётся |
+| HTTP 403 «только для чтения» | запущен read-only профиль (Grocery) | используйте S24-профиль для импорта и обогащения |
 | Крокозябры в консоли | кодировка cp866 | `chcp 65001` перед запуском |
 | Пакет остановился с CAPTCHA | antimot-проверка сайта | решите вручную, нажмите «Возобновить»; обход запрещён |
 | SAP mismatch | SAP не соответствует выбранной сети | проверьте выбранную сеть, SAP и URL выгрузки; неправильный импорт отклоняется до записи |
 | Состав пустой, хотя виден на странице | поле не извлеклось bookmarklet'ом | импортёр V15.1 пытается восстановить состав из `details_text`; при необходимости используйте повторную загрузку карточки |
-| Порт 8767 занят | другой экземпляр сервера | `python catalog_ui_server_v14.py --port 8768` |
+| Порт 8767 занят | другой экземпляр сервера | `python catalog_ui_server_v14.py --port 8770` |
+| Порт 8768 занят | уже запущен Grocery-профиль | `.\run_catalog_ui_grocery_9chains.ps1 -Port 8771` |
 | Фото не скачиваются | недоступен `catalog-images.x5static.net` | проверьте сеть; повторите «Дозагрузить фото» |
 
 ---
@@ -165,6 +206,7 @@ python -c "import sqlite3; c=sqlite3.connect('pyaterochka_catalog_v9.sqlite3'); 
 ## 8. Куда дальше
 
 - [README.md](README.md) — обзор проекта
+- [docs/PROFILES.md](docs/PROFILES.md) — профили S24 и Grocery, порты и ограничения
 - [TODO.md](TODO.md) — план V15.1 и каталог будущих продуктовых возможностей
 - [docs/user_guide/USER_GUIDE.md](docs/user_guide/USER_GUIDE.md) — интерфейс и сценарии
 - [docs/development/ARCHITECTURE.md](docs/development/ARCHITECTURE.md) — архитектура

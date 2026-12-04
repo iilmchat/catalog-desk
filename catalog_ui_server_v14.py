@@ -21,9 +21,11 @@ import threading
 import time
 import uuid
 import webbrowser
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlparse, unquote
 
 import sqlite3
@@ -43,6 +45,8 @@ from catalog_config import (
 from catalog_migrations import backup_before_v15, migrate_v9_to_v10
 from s23_api_security import parse_json_object, validate_local_request
 from s24.read_model_v1 import (
+    REQUIRED_TABLES as S24_REQUIRED_TABLES,
+    RETAILERS as S24_RETAILERS,
     get_summary as s24_summary,
     list_observations as s24_observations,
     get_observation as s24_observation,
@@ -63,7 +67,8 @@ EXPORT_DIR = BASE_DIR / "5ka_exports"
 CATEGORY_DIR = BASE_DIR / "5ka_category_lists"
 DETAIL_DIR = BASE_DIR / "5ka_product_details"
 PHOTO_DIR = BASE_DIR / "photos5ka"
-DB_PATH = BASE_DIR / "pyaterochka_catalog_v9.sqlite3"
+DEFAULT_DATABASE_PATH = BASE_DIR / "pyaterochka_catalog_v9.sqlite3"
+DB_PATH = DEFAULT_DATABASE_PATH
 IMPORTER_PATH = BASE_DIR / "import_5ka_catalog_v9.py"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 # Обратная совместимость V14: сеть по умолчанию. В V15 заменится на
@@ -75,9 +80,253 @@ _DETAIL_REFRESH_LOCK = threading.Lock()
 _DETAIL_REFRESH_REQUESTS: dict[str, dict] = {}
 _DETAIL_REFRESH_TTL_SECONDS = 600
 
+# Профиль БД: один экземпляр сервера обслуживает ровно один файл SQLite.
+# Конфигурация неизменяема после создания; путь не переключается во время
+# обработки HTTP-запросов. Каждый процесс получает собственный профиль.
+LEGACY_REQUIRED_TABLES = frozenset(
+    {"products", "price_history", "exports", "product_categories"}
+)
+S24_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4"})
 
-def stores_data() -> list[dict]:
-    """Список сетей для переключателя в интерфейсе."""
+
+class DatabaseProfile(NamedTuple):
+    """Неизменяемая конфигурация подключения к одной SQLite-базе."""
+
+    key: str
+    title: str
+    db_path: Path
+    read_only: bool = False
+    supports_s24: bool = False
+    schema_version: str | None = None
+    s24_schema_version: str | None = None
+    available_chains: tuple[str, ...] = ()
+    unknown_chains: tuple[str, ...] = ()
+    s24_retailers: tuple[str, ...] = ()
+    chain_scope: str = "configured"
+    connection_ok: bool = True
+
+    @property
+    def default_chain(self) -> str:
+        if self.chain_scope == "database" and self.available_chains:
+            return self.available_chains[0]
+        return DEFAULT_CHAIN
+
+
+_ACTIVE_PROFILE: ContextVar[DatabaseProfile | None] = ContextVar(
+    "catalog_desk_database_profile", default=None
+)
+
+
+def _sqlite_ro_uri(path: Path) -> str:
+    """URI строгого read-only режима без создания WAL/SHM рядом с базой."""
+    return path.resolve().as_uri() + "?mode=ro&immutable=1"
+
+
+def _table_names(conn: sqlite3.Connection) -> set[str]:
+    return {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+
+
+def _meta_value(conn: sqlite3.Connection, table: str, key: str) -> str | None:
+    if table not in _table_names(conn):
+        return None
+    try:
+        row = conn.execute(
+            f'SELECT value FROM "{table}" WHERE key=?', (key,)
+        ).fetchone()
+    except sqlite3.Error:
+        try:
+            row = conn.execute(
+                f'SELECT meta_value FROM "{table}" WHERE meta_key=?', (key,)
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+    return str(row[0]) if row and row[0] is not None else None
+
+
+def inspect_database(path: Path) -> dict:
+    """Прочитать метаданные существующей БД, ничего в ней не изменяя."""
+    resolved = Path(path).expanduser().resolve()
+    if not resolved.exists():
+        raise FileNotFoundError(
+            f"Файл базы данных не найден: {resolved}. "
+            "Каталог не будет создан автоматически."
+        )
+    if not resolved.is_file():
+        raise ValueError(f"Путь к базе не является файлом: {resolved}")
+    conn = sqlite3.connect(_sqlite_ro_uri(resolved), uri=True, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        tables = _table_names(conn)
+        missing = sorted(LEGACY_REQUIRED_TABLES - tables)
+        if missing:
+            raise ValueError(
+                f"База {resolved.name} не похожа на каталог Catalog Desk: "
+                f"нет таблиц {', '.join(missing)}"
+            )
+        schema_version = _meta_value(conn, "schema_meta", "schema_version")
+        s24_schema_version = _meta_value(
+            conn, "retailer_catalog_meta", "schema_version"
+        )
+        supports_s24 = (
+            S24_REQUIRED_TABLES <= tables
+            and s24_schema_version in S24_SCHEMA_VERSIONS
+        )
+        s24_retailers: list[str] = []
+        if supports_s24:
+            try:
+                present_retailers = {
+                    str(row[0])
+                    for row in conn.execute(
+                        "SELECT DISTINCT retailer_key FROM retailer_catalog_products"
+                    ).fetchall()
+                }
+            except sqlite3.Error:
+                present_retailers = set()
+            s24_retailers = [key for key in S24_RETAILERS if key in present_retailers]
+        chains = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT DISTINCT chain FROM products "
+                "WHERE chain IS NOT NULL AND chain!='' ORDER BY chain"
+            ).fetchall()
+        ]
+        return {
+            "schema_version": schema_version,
+            "s24_schema_version": s24_schema_version,
+            "supports_s24": supports_s24,
+            "chains": chains,
+            "s24_retailers": s24_retailers,
+            "tables": sorted(tables),
+            "connection_ok": True,
+        }
+    finally:
+        conn.close()
+
+
+def build_database_profile(
+    db_path: str | Path,
+    *,
+    key: str,
+    title: str,
+    read_only: bool,
+    chain_scope: str = "configured",
+) -> DatabaseProfile:
+    """Проверить файл БД и вернуть неизменяемый профиль сервера."""
+    resolved = Path(db_path).expanduser().resolve()
+    info = inspect_database(resolved)
+    present = set(info["chains"])
+    ordered = tuple(chain for chain in STORES if chain in present)
+    unknown = tuple(sorted(present - set(STORES)))
+    return DatabaseProfile(
+        key=key,
+        title=title,
+        db_path=resolved,
+        read_only=bool(read_only),
+        supports_s24=bool(info["supports_s24"]),
+        schema_version=info["schema_version"],
+        s24_schema_version=info["s24_schema_version"],
+        available_chains=ordered,
+        unknown_chains=unknown,
+        s24_retailers=tuple(info.get("s24_retailers") or ()),
+        chain_scope=chain_scope,
+        connection_ok=bool(info["connection_ok"]),
+    )
+
+
+def activate_profile(profile: DatabaseProfile):
+    """Сделать профиль активным для текущего контекста/потока."""
+    return _ACTIVE_PROFILE.set(profile)
+
+
+def deactivate_profile(token) -> None:
+    _ACTIVE_PROFILE.reset(token)
+
+
+def current_profile() -> DatabaseProfile | None:
+    return _ACTIVE_PROFILE.get()
+
+
+def legacy_profile() -> DatabaseProfile:
+    """Совместимость с тестами/прямыми вызовами, где задаётся DB_PATH."""
+    return DatabaseProfile(
+        key="legacy",
+        title="S24",
+        db_path=Path(DB_PATH).expanduser().resolve(),
+        read_only=False,
+        supports_s24=True,
+        available_chains=tuple(STORES),
+        chain_scope="configured",
+    )
+
+
+def active_profile() -> DatabaseProfile:
+    return _ACTIVE_PROFILE.get() or legacy_profile()
+
+
+def active_db_path() -> Path:
+    profile = _ACTIVE_PROFILE.get()
+    return profile.db_path if profile else Path(DB_PATH)
+
+
+def active_read_only() -> bool:
+    profile = _ACTIVE_PROFILE.get()
+    return bool(profile and profile.read_only)
+
+
+def health_data(profile: DatabaseProfile | None = None) -> dict:
+    """Диагностика профиля без раскрытия лишних системных сведений."""
+    p = profile or active_profile()
+    connection_ok = False
+    try:
+        conn = sqlite3.connect(_sqlite_ro_uri(p.db_path), uri=True, timeout=3.0)
+        try:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("SELECT 1").fetchone()
+            connection_ok = True
+        finally:
+            conn.close()
+    except Exception:
+        connection_ok = False
+    chains = list(p.available_chains) if p.chain_scope == "database" else list(STORES)
+    present_chains = set(p.available_chains) | set(p.s24_retailers)
+    data_chains = [chain for chain in STORES if chain in present_chains]
+    return {
+        "ok": connection_ok,
+        "db_exists": p.db_path.is_file(),
+        "db": p.db_path.name,
+        "database": str(p.db_path),
+        "database_path": str(p.db_path),
+        "database_file": p.db_path.name,
+        "profile": p.title,
+        "profile_key": p.key,
+        "access_mode": "read-only" if p.read_only else "read-write",
+        "read_only": p.read_only,
+        "connection_ok": connection_ok,
+        "schema_version": p.schema_version,
+        "s24_schema_version": p.s24_schema_version,
+        "supports_s24": p.supports_s24,
+        "chains": chains,
+        "data_chains": data_chains,
+        "available_chains": list(p.available_chains),
+        "s24_retailers": list(p.s24_retailers),
+        "unknown_chains": list(p.unknown_chains),
+        "stores_endpoint": "/api/stores",
+        "version": "16.1.0-dev",
+    }
+
+
+def stores_data(profile: DatabaseProfile | None = None) -> list[dict]:
+    """Список сетей для переключателя; для отдельной БД — только её сети."""
+    p = profile or _ACTIVE_PROFILE.get()
+    allowed = None
+    if p is not None and p.chain_scope == "database":
+        allowed = set(p.available_chains)
     return [
         {
             "chain": chain, "title": cfg["title"], "domain": cfg["domain"],
@@ -85,6 +334,7 @@ def stores_data() -> list[dict]:
             "product_url_prefix": cfg["product_url_prefix"],
         }
         for chain, cfg in STORES.items()
+        if allowed is None or chain in allowed
     ]
 
 
@@ -399,10 +649,13 @@ def set_schedule(data: dict) -> dict:
 
 
 def backup_now() -> dict:
-    if not DB_PATH.exists():
-        raise FileNotFoundError(f"Не найдена {DB_PATH.name}")
-    dest = DB_PATH.with_name(f"{DB_PATH.stem}_backup_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}{DB_PATH.suffix}")
-    src = sqlite3.connect(str(DB_PATH), timeout=30)
+    db_path = active_db_path()
+    if active_read_only():
+        raise PermissionError("Профиль базы доступен только для чтения")
+    if not db_path.exists():
+        raise FileNotFoundError(f"Не найдена {db_path.name}")
+    dest = db_path.with_name(f"{db_path.stem}_backup_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}{db_path.suffix}")
+    src = sqlite3.connect(str(db_path), timeout=30)
     dst = sqlite3.connect(str(dest))
     try:
         src.backup(dst)
@@ -450,11 +703,25 @@ def api_v1(path: str, params: dict) -> dict:
 
 
 def request_chain(params: dict) -> str:
-    """Сеть из query/body; по умолчанию — сеть V14."""
+    """Сеть из query/body; проверяется по активному профилю БД."""
     value = params.get("chain") if isinstance(params, dict) else None
     if isinstance(value, list):
         value = value[0] if value else None
-    return normalize_chain(value)
+    profile = _ACTIVE_PROFILE.get()
+    if not value and profile is not None:
+        chain = profile.default_chain
+    else:
+        chain = normalize_chain(value)
+    if (
+        profile is not None
+        and profile.chain_scope == "database"
+        and chain not in profile.available_chains
+    ):
+        raise ValueError(
+            f"Сеть {chain!r} отсутствует в подключённой базе "
+            f"{profile.db_path.name}"
+        )
+    return chain
 
 
 def validate_store(chain: str, sap: str) -> None:
@@ -487,14 +754,26 @@ def now_iso() -> str:
 
 
 def connect_db() -> sqlite3.Connection:
-    if not DB_PATH.exists():
+    """Соединение только с БД активного профиля.
+
+    Read-only профиль открывается URI `mode=ro&immutable=1`, поэтому SQLite
+    не создаёт файл при ошибке пути и не пишет WAL/SHM. Write-режим сохранён
+    только для профиля S24, где исторически доступны импорт и обогащение.
+    """
+    db_path = active_db_path()
+    if not db_path.exists():
         raise FileNotFoundError(
-            f"Не найдена {DB_PATH.name}. Сначала запустите V9-импортёр: "
+            f"Не найдена {db_path.name}. Сначала запустите V9-импортёр: "
             "python import_5ka_catalog_v9.py --no-photos"
         )
-    conn = sqlite3.connect(str(DB_PATH), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=10000")
+    if active_read_only():
+        conn = sqlite3.connect(_sqlite_ro_uri(db_path), uri=True, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+    else:
+        conn = sqlite3.connect(str(db_path), timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
     return conn
 
 
@@ -694,9 +973,12 @@ def quality_fields(row: dict) -> dict:
 
 def ensure_ui_columns() -> None:
     """Idempotent UI and enrichment schema migration; never drops existing V9 data."""
-    if not DB_PATH.exists():
+    if active_read_only():
+        raise PermissionError("Миграции запрещены для read-only профиля")
+    db_path = active_db_path()
+    if not db_path.exists():
         return
-    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    conn = sqlite3.connect(str(db_path), timeout=15)
     try:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(exports)")}
         if "max_page_linked" not in columns:
@@ -1351,7 +1633,8 @@ def exports_data() -> list[dict]:
 
 def persist_page_metadata() -> None:
     """Copy pagination facts produced by the newer visible-DOM bookmarklet into exports."""
-    if not DB_PATH.exists(): return
+    if active_read_only(): return
+    if not active_db_path().exists(): return
     conn = connect_db()
     try:
         for folder in store_dirs("exports"):
@@ -2265,7 +2548,8 @@ def batch_start(data: dict) -> dict:
     delay = max(12, min(int(data.get("delay_seconds") or 15), 60))
     category = str(data.get("category") or "").strip()[:160] or None
     chain = request_chain(data)
-    if not DB_PATH.exists(): raise FileNotFoundError(f"Не найдена база {DB_PATH.name}")
+    db_path = active_db_path()
+    if not db_path.exists(): raise FileNotFoundError(f"Не найдена база {db_path.name}")
     current = batch_status(chain)
     if current.get("active"):
         raise ValueError("Пакетный сбор уже выполняется. Сначала приостановите его.")
@@ -2708,6 +2992,11 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, data):
         self._send(status, safe_json(data).encode("utf-8"))
 
+    @property
+    def profile(self) -> DatabaseProfile:
+        """Профиль сервера; legacy-серверы без профиля получают S24."""
+        return getattr(self.server, "profile", None) or active_profile()
+
     def _validate_local_request(self):
         validate_local_request(
             self.client_address, self.headers.get("Host"), self.headers.get("Origin"),
@@ -2728,6 +3017,13 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        token = activate_profile(self.profile)
+        try:
+            return self._handle_get()
+        finally:
+            deactivate_profile(token)
+
+    def _handle_get(self):
         try:
             self._validate_local_request()
         except ValueError as exc:
@@ -2748,21 +3044,33 @@ class Handler(BaseHTTPRequestHandler):
                         photo_path = candidate
                         break
                 return self._file(photo_path)
-            if path == "/files/excel": return self._file(BASE_DIR / "pyaterochka_catalog_v9.xlsx", attachment=True)
-            if path == "/files/csv": return self._file(BASE_DIR / "pyaterochka_catalog_v9.csv", attachment=True)
-            if path == "/api/health": return self._json(200, {"ok": True, "db_exists": DB_PATH.exists(), "db": DB_PATH.name, "version": "16.1.0-dev", "chains": list(STORES)})
-            if path == "/api/stores": return self._json(200, stores_data())
+            profile = self.profile
+            db_path = profile.db_path
+            if path == "/files/excel":
+                if profile.key != "s24": return self._json(404, {"error": "Экспорт S24 недоступен для этого профиля"})
+                return self._file(BASE_DIR / "pyaterochka_catalog_v9.xlsx", attachment=True)
+            if path == "/files/csv":
+                if profile.key != "s24": return self._json(404, {"error": "Экспорт S24 недоступен для этого профиля"})
+                return self._file(BASE_DIR / "pyaterochka_catalog_v9.csv", attachment=True)
+            if path == "/api/health": return self._json(200, health_data(profile))
+            if path == "/api/stores": return self._json(200, stores_data(profile))
 
-            if path == "/api/s24/summary": return self._json(200, s24_summary(DB_PATH))
+            if path.startswith("/api/s24/") and not profile.supports_s24:
+                return self._json(404, {
+                    "error": "S24-каталог недоступен: в подключённой базе нет таблиц S24",
+                    "available": False,
+                    "profile": profile.title,
+                })
+            if path == "/api/s24/summary": return self._json(200, s24_summary(db_path))
             if path == "/api/s24/catalog/facets":
                 return self._json(200, s24_catalog_facets(
-                    DB_PATH,
+                    db_path,
                     retailer_key=(params.get("retailer") or ["all"])[0],
                     limit=(params.get("limit") or ["250"])[0],
                 ))
             if path == "/api/s24/catalog":
                 return self._json(200, s24_catalog(
-                    DB_PATH,
+                    db_path,
                     retailer_key=(params.get("retailer") or ["all"])[0],
                     query=(params.get("q") or [""])[0],
                     category=(params.get("category") or [""])[0],
@@ -2774,15 +3082,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/s24/compare":
                 raw_ids = (params.get("ids") or [""])[0]
                 ids = [value for value in raw_ids.split(",") if value.strip()]
-                return self._json(200, s24_compare_products(DB_PATH, ids))
+                return self._json(200, s24_compare_products(db_path, ids))
             s24_catalog_match = re.fullmatch(r"/api/s24/catalog/([0-9]+)", path)
             if s24_catalog_match:
-                product = s24_catalog_product(DB_PATH, int(s24_catalog_match.group(1)))
+                product = s24_catalog_product(db_path, int(s24_catalog_match.group(1)))
                 if product is None: return self._json(404, {"error": "S24 confirmed product not found"})
                 return self._json(200, product)
             if path == "/api/s24/products":
                 return self._json(200, s24_observations(
-                    DB_PATH,
+                    db_path,
                     retailer_key=(params.get("retailer") or ["all"])[0],
                     identity_status=(params.get("identity_status") or ["all"])[0],
                     candidate_status=(params.get("candidate_status") or ["all"])[0],
@@ -2792,11 +3100,11 @@ class Handler(BaseHTTPRequestHandler):
                 ))
             if path == "/api/s24/imports":
                 return self._json(200, s24_imports(
-                    DB_PATH, limit=(params.get("limit") or ["50"])[0]
+                    db_path, limit=(params.get("limit") or ["50"])[0]
                 ))
             s24_detail_match = re.fullmatch(r"/api/s24/observations/([0-9]+)", path)
             if s24_detail_match:
-                detail = s24_observation(DB_PATH, int(s24_detail_match.group(1)))
+                detail = s24_observation(db_path, int(s24_detail_match.group(1)))
                 if detail is None: return self._json(404, {"error": "S24 observation not found"})
                 return self._json(200, detail)
             if path.startswith("/api/s24/"):
@@ -2838,7 +3146,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/job":
                 with _JOB_LOCK: return self._json(200, dict(_JOB))
             if path == "/api/folders":
-                return self._json(200, {"root": str(BASE_DIR), "exports": str(EXPORT_DIR), "photos": str(PHOTO_DIR), "details": str(DETAIL_DIR), "database": str(DB_PATH)})
+                return self._json(200, {"root": str(BASE_DIR), "exports": str(EXPORT_DIR), "photos": str(PHOTO_DIR), "details": str(DETAIL_DIR), "database": str(profile.db_path)})
             return self._json(404, {"error": "Маршрут не найден"})
         except FileNotFoundError as exc: return self._json(409, {"error": str(exc)})
         except (ValueError, KeyError) as exc: return self._json(400, {"error": str(exc)})
@@ -2870,6 +3178,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "Файл пока не создан"})
 
     def do_POST(self):
+        token = activate_profile(self.profile)
+        try:
+            if self.profile.read_only:
+                return self._json(403, {
+                    "error": "Профиль базы доступен только для чтения: изменения отключены",
+                    "profile": self.profile.title,
+                    "read_only": True,
+                })
+            return self._handle_post()
+        finally:
+            deactivate_profile(token)
+
+    def _handle_post(self):
         try:
             self._validate_local_request()
             data = self._body_json()
@@ -2914,13 +3235,15 @@ class Handler(BaseHTTPRequestHandler):
                 thread.start()
                 return self._json(202, {"started": True, "download_photos": download})
             if parsed.path == "/api/photos/backfill":
-                if not DB_PATH.exists(): raise FileNotFoundError(f"Не найдена база {DB_PATH.name}")
+                db_path = active_db_path()
+                if not db_path.exists(): raise FileNotFoundError(f"Не найдена база {db_path.name}")
                 with _JOB_LOCK:
                     if _JOB["running"]: return self._json(409, {"error":"Другая фоновая задача уже выполняется"})
                 threading.Thread(target=run_photo_backfill,daemon=True).start()
                 return self._json(202,{"started":True,"kind":"photos"})
             if parsed.path == "/api/details/import":
-                if not DB_PATH.exists(): raise FileNotFoundError(f"Не найдена база {DB_PATH.name}")
+                db_path = active_db_path()
+                if not db_path.exists(): raise FileNotFoundError(f"Не найдена база {db_path.name}")
                 with _JOB_LOCK:
                     if _JOB["running"]: return self._json(409, {"error":"Другая фоновая задача уже выполняется"})
                 threading.Thread(target=run_details_import,daemon=True).start()
@@ -2939,42 +3262,116 @@ class Handler(BaseHTTPRequestHandler):
 
 def backup_database_before_v14() -> Path | None:
     """Create a one-time byte-for-byte backup before V14 modifies the V9 database."""
-    if not DB_PATH.exists():
+    db_path = active_db_path()
+    if not db_path.exists():
         return None
-    backup_path = BASE_DIR / "pyaterochka_catalog_v9.pre_v14_backup.sqlite3"
+    backup_path = db_path.with_name(f"{db_path.stem}.pre_v14_backup{db_path.suffix}")
     if not backup_path.exists():
-        shutil.copy2(DB_PATH, backup_path)
+        shutil.copy2(db_path, backup_path)
     return backup_path
 
 
+class CatalogHTTPServer(ThreadingHTTPServer):
+    """HTTP-сервер, жёстко привязанный к одному профилю БД."""
+
+    def __init__(self, server_address, handler_cls, profile: DatabaseProfile):
+        self.profile = profile
+        super().__init__(server_address, handler_cls)
+
+
+def _build_profile_from_args(args: argparse.Namespace) -> DatabaseProfile:
+    explicit_database = args.database is not None
+    key = (args.profile_key or ("custom" if explicit_database else "s24")).strip()
+    if args.profile_name:
+        title = args.profile_name
+    elif key == "s24":
+        title = "S24"
+    elif key == "grocery_9chains":
+        title = "Grocery — 9 сетей"
+    else:
+        title = f"Catalog Desk · {key}"
+    if args.read_only and args.read_write:
+        raise ValueError("Нельзя одновременно указать --read-only и --read-write")
+    if args.read_only:
+        read_only = True
+    elif args.read_write:
+        read_only = False
+    else:
+        # Явно выбранная отдельная база по умолчанию открывается только для чтения.
+        # Профиль S24 сохраняет прежние возможности записи.
+        read_only = explicit_database and key != "s24"
+    chain_scope = "configured" if key == "s24" else "database"
+    database = args.database if explicit_database else DEFAULT_DATABASE_PATH
+    return build_database_profile(
+        database,
+        key=key,
+        title=title,
+        read_only=read_only,
+        chain_scope=chain_scope,
+    )
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Локальный веб-интерфейс товарной базы Пятёрочки")
+    parser = argparse.ArgumentParser(
+        description="Локальный веб-интерфейс Catalog Desk (S24 или отдельная БД)"
+    )
     parser.add_argument("--host", default="127.0.0.1", help="По умолчанию доступен только на этом компьютере")
     parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--database", help="Абсолютный или относительный путь к существующей SQLite-базе")
+    parser.add_argument("--profile-key", help="Короткий идентификатор профиля, например s24 или grocery_9chains")
+    parser.add_argument("--profile-name", help="Отображаемое имя профиля в интерфейсе")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--read-only", action="store_true", help="Запретить любые изменения БД")
+    mode.add_argument("--read-write", action="store_true", help="Разрешить write-функции существующего UI")
+    parser.add_argument("--migrate", action="store_true", help="Явно выполнить прежние миграции V14/V15 (по умолчанию отключены)")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         print("Безопасность: интерфейс разрешено запускать только на loopback (127.0.0.1).")
         return 2
+    try:
+        profile = _build_profile_from_args(args)
+    except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
+        print(f"Ошибка конфигурации базы данных: {exc}")
+        print("Сервер не запущен; пустая SQLite-база не создавалась.")
+        return 2
+    global DB_PATH
+    DB_PATH = profile.db_path
+    activate_profile(profile)
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     CATEGORY_DIR.mkdir(parents=True, exist_ok=True)
     DETAIL_DIR.mkdir(parents=True, exist_ok=True)
     PHOTO_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        backup_path = backup_database_before_v14()
-        if backup_path:
-            print(f"Резервная копия исходной базы: {backup_path.name}")
-        v15_backup = backup_before_v15(DB_PATH)
-        if v15_backup:
-            print(f"Резервная копия перед V10: {v15_backup.name}")
-        ensure_ui_columns()
-    except Exception as exc:
-        print(f"Предупреждение: не удалось применить миграции V14/V15: {exc}")
+    if args.migrate:
+        if profile.read_only:
+            print("Ошибка: --migrate несовместим с --read-only.")
+            return 2
+        try:
+            backup_path = backup_database_before_v14()
+            if backup_path:
+                print(f"Резервная копия исходной базы: {backup_path.name}")
+            v15_backup = backup_before_v15(profile.db_path)
+            if v15_backup:
+                print(f"Резервная копия перед V10: {v15_backup.name}")
+            ensure_ui_columns()
+        except Exception as exc:
+            print(f"Предупреждение: не удалось применить миграции V14/V15: {exc}")
+    else:
+        print("Миграции при старте отключены; база открывается без изменений схемы.")
     url = f"http://127.0.0.1:{args.port}/"
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    try:
+        server = CatalogHTTPServer((args.host, args.port), Handler, profile)
+    except OSError as exc:
+        print(f"Не удалось занять порт {args.port}: {exc}")
+        print("Возможно, порт уже используется другим экземпляром. Укажите --port <свободный порт>.")
+        return 2
     server.daemon_threads = True
     print("=" * 64)
-    print("PYATEROCHKA CATALOG — локальный интерфейс V14.0")
+    print("CATALOG DESK — локальный интерфейс V16.1.0")
+    print(f"Профиль: {profile.title} ({profile.key})")
+    print(f"База: {profile.db_path}")
+    print(f"Режим: {'read-only' if profile.read_only else 'read-write'}; S24: {'да' if profile.supports_s24 else 'нет'}")
+    print(f"Сети: {', '.join(profile.available_chains) or '—'}")
     print(f"Адрес: {url}")
     print(f"Папка проекта: {BASE_DIR}")
     print("Сервер доступен только с этого компьютера. Для остановки нажмите Ctrl+C.")

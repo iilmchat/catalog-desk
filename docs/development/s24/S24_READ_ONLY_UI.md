@@ -6,6 +6,30 @@ S24 is a parallel catalog model for seven retailer sources: Auchan (`auchan`), G
 
 The working S24 database accepted on 2026-12-02 contains seven committed imports, 174,000 confirmed products and 180,884 source observations. These are observed counts for that local database snapshot, not constants built into the application. Details and verification evidence: [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md).
 
+## Database profile
+
+The server is bound to exactly one SQLite file per process. The S24 profile is
+started on port 8767 with the existing database:
+
+```powershell
+.\run_catalog_ui_s24.ps1
+# or
+python catalog_ui_server_v14.py --database "C:\...\pyaterochka_catalog_v9.sqlite3" `
+  --profile-key s24 --profile-name "S24" --port 8767
+```
+
+An explicit `--database` path is validated before the server starts. A missing
+or invalid file fails with exit code 2 and does not create an empty SQLite
+database. Startup backups and migrations are disabled by default; use
+`--migrate` once for an old schema. `/api/health` reports the absolute database
+path, filename, access mode, connection status, legacy/S24 schema versions and
+the data-backed networks.
+
+A separate Grocery database can run at the same time on port 8768 with
+`--read-only`. It has no S24 tables, so `/api/s24/*` returns 404 there and the
+S24 section is hidden in the UI. See [docs/PROFILES.md](../../PROFILES.md) for
+both profiles and their limitations.
+
 ## Read-only contract
 
 - `s24/read_model_v1.py` is the UI query layer for S24 tables.
@@ -58,6 +82,7 @@ The catalogue read model clamps `page_size` to 10–100. A smaller requested val
 ## Tests and acceptance
 
 - Focused read-model tests: `python -m unittest tests.test_s24_read_model -v`.
+- Database profile/isolation tests: `python -m unittest test_database_profiles -v`.
 - Dixy detail validation/import/migration tests: `python -m unittest tests.test_s24_dixy_details tests.test_s24_schema_migration -v`.
 - Disposable Dixy pilot CLI: `python tools/s24_dixy_detail_pilot.py --source-db <existing-sqlite> --detail-json <dixy_details.json> --out-dir <new-empty-directory>`. The source DB is opened read-only and all migration/import writes target only the disposable copy.
 - Full repository suite: `python -m unittest discover -s tests -p "test_*.py" -v`.

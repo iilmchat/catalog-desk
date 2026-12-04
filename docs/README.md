@@ -10,6 +10,7 @@
 | Роль | Куда идти |
 | :--- | :--- |
 | **Впервые в проекте** | [GET_STARTED.md](../GET_STARTED.md) — установка и первый запуск · [README.md](../README.md) — обзор |
+| **Запуск двух баз** | [PROFILES.md](PROFILES.md) — профили S24 и Grocery, порты и read-only |
 | **Пользователь** | [user_guide/USER_GUIDE.md](user_guide/USER_GUIDE.md) — интерфейс, сбор, импорт, обогащение |
 | **Тестировщик** | [qa/MANUAL_TESTING_GUIDE.md](qa/MANUAL_TESTING_GUIDE.md) — ручная приёмка |
 | **Разработчик** | [development/RULES.md](development/RULES.md) → [development/ARCHITECTURE.md](development/ARCHITECTURE.md) → [development/RELEASES.md](development/RELEASES.md) |
@@ -22,6 +23,7 @@
 ```text
 docs/
 ├── README.md                    ← этот хаб
+├── PROFILES.md                  ← профили S24 / Grocery, порты, read-only
 ├── KNOWN_ISSUES.md              ← реестр проблем (CD-XXX)
 ├── TODO_KI.md                   ← план устранения CD
 ├── TODO_SPRINTS.md              ← исторические шаги S15–S22 и текущие S23/S24
@@ -60,6 +62,7 @@ docs/
 ## Разработчикам
 
 - [RULES.md](development/RULES.md) — обязательные правила (версия 0.1).
+- [PROFILES.md](PROFILES.md) — независимые профили SQLite, `--database`, порты и режим read-only.
 - [ARCHITECTURE.md](development/ARCHITECTURE.md) — текущая и целевая архитектура.
 - [S24_READ_ONLY_UI.md](development/s24/S24_READ_ONLY_UI.md) — семь источников, read-only API, каталог, карточка и сравнение.
 - [S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md](development/s24/S24_6_CATALOG_WORKSPACE_ACCEPTANCE_20261202.md) — локальная API/UI приёмка 2026-12-02.
