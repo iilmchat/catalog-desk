@@ -1489,6 +1489,7 @@ def products_data(params: dict) -> dict:
         order = sort_map.get(sort, sort_map["name"])
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         total = conn.execute("SELECT COUNT(*) FROM products p" + clause, args).fetchone()[0]
+        catalog_total = conn.execute("SELECT COUNT(*) FROM products WHERE chain=?", (chain,)).fetchone()[0]
         rows = conn.execute(f"""
           SELECT p.sap_code,p.plu,p.name,p.current_price,p.regular_price,p.promo_price,p.discount_pct,p.promo_label,
                  p.categories,p.image_url,p.image_file,p.product_url,p.first_seen_at,p.last_seen_at,
@@ -1510,7 +1511,8 @@ def products_data(params: dict) -> dict:
             "SELECT DISTINCT category FROM product_categories WHERE chain=? ORDER BY category COLLATE NOCASE",
             (chain,),
         )]
-        return {"items": items, "total": total, "page": page, "limit": limit,
+        return {"items": items, "total": total, "catalog_total": int(catalog_total or 0),
+                "page": page, "limit": limit,
                 "pages": (total + limit - 1)//limit, "categories": cats, "favorites_only": favorites_only}
     finally:
         conn.close()
@@ -2978,16 +2980,27 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[UI] {self.address_string()} {fmt % args}")
 
     def _send(self, status: int, body: bytes, content_type: str = "application/json; charset=utf-8", extra: dict | None = None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
-        if extra:
-            for k, v in extra.items(): self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "same-origin")
+            if extra:
+                for k, v in extra.items(): self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Browser closed the tab or navigated away while the response was being sent.
+            self.close_connection = True
+            return False
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in (10053, 10054, 10058):
+                self.close_connection = True
+                return False
+            raise
 
     def _json(self, status: int, data):
         self._send(status, safe_json(data).encode("utf-8"))
@@ -3032,6 +3045,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         params = parse_qs(parsed.query)
         try:
+            if path == "/favicon.ico": return self._send(204, b"")
             if path == "/": return self._static("index.html")
             if path.startswith("/static/"):
                 return self._static(unquote(path[len("/static/"):]))
@@ -3148,6 +3162,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/folders":
                 return self._json(200, {"root": str(BASE_DIR), "exports": str(EXPORT_DIR), "photos": str(PHOTO_DIR), "details": str(DETAIL_DIR), "database": str(profile.db_path)})
             return self._json(404, {"error": "Маршрут не найден"})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+            return None
         except FileNotFoundError as exc: return self._json(409, {"error": str(exc)})
         except (ValueError, KeyError) as exc: return self._json(400, {"error": str(exc)})
         except Exception as exc: return self._json(500, {"error": f"Ошибка интерфейса: {exc}"})
@@ -3255,6 +3272,9 @@ class Handler(BaseHTTPRequestHandler):
                 open_local_folder(folder)
                 return self._json(200, {"opened": str(folder)})
             return self._json(404, {"error": "Маршрут не найден"})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+            return None
         except FileNotFoundError as exc: return self._json(409, {"error": str(exc)})
         except (ValueError, json.JSONDecodeError) as exc: return self._json(400, {"error": str(exc)})
         except Exception as exc: return self._json(500, {"error": str(exc)})

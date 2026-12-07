@@ -245,3 +245,18 @@ body.profile-readonly [data-modal-favorite]{display:none!important}
 body.profile-no-s24 [data-view="s24"]{display:none!important}
 body.profile-readonly .connection{color:#a57b3d}
 body.profile-readonly .connection i{background:#d7a45a;box-shadow:0 0 0 4px #d7a45a20}
+body.profile-readonly .panel-quick,
+body.profile-readonly [data-detail-refresh]{display:none!important}
+.profile-badge span{display:block;color:#9db6a3;font-size:7px;margin-top:1px}
+
+/* UX polish: stable photo fallbacks, readable category labels and history states. */
+.thumb-frame{position:relative;width:42px;height:42px;flex:0 0 42px;display:block}
+.thumb-frame .product-thumb{position:relative;z-index:1;display:block}
+.thumb-frame .product-thumb.placeholder{position:absolute;inset:0;z-index:0}
+.rank-row .thumb-frame{width:32px;height:32px;flex-basis:32px}
+.rank-row .thumb-frame .product-thumb.placeholder{font-size:18px}
+.gallery-fallback{position:absolute;inset:0;display:grid;place-items:center;color:#dce8d0;font-size:90px;font-weight:950;z-index:0;pointer-events:none}
+.gallery-main-image{position:relative;z-index:1}
+.gallery-stage.image-missing .gallery-main-image{visibility:hidden}
+.single-point small{display:block;color:#a1aaa3;font-size:8px;margin-top:5px}
+.history-single-point{margin:34px auto;text-align:center}
